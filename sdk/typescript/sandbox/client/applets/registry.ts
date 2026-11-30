@@ -45,6 +45,7 @@ import {
   Type,
   Users,
   Wand2,
+  Zap,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import { AmbientDetails } from "./ambient-diarized/AmbientDetails";
@@ -80,6 +81,8 @@ import { SuiteDetails } from "./dictation-suite/SuiteDetails";
 import { DictionaryTerms } from "./dictionary-terms/DictionaryTerms";
 import { TermsDetails } from "./dictionary-terms/TermsDetails";
 import { DischargeSummary } from "./discharge-summary/DischargeSummary";
+import { DotAgentsDictation } from "./dot-agents-dictation/DotAgentsDictation";
+import { DotAgentsDictationDetails } from "./dot-agents-dictation/DotAgentsDictationDetails";
 import { EncounterTracker } from "./encounter-tracker/EncounterTracker";
 import { EncounterTrackerDetails } from "./encounter-tracker/EncounterTrackerDetails";
 import { EvidenceCoding } from "./evidence-coding/EvidenceCoding";
@@ -171,6 +174,8 @@ export interface AppletDefinition {
    * "fullscreen"/"both" applets.
    */
   demoPlacement?: "embedded" | "fullscreen" | "both";
+  /** What the full-screen app contains, shown on the docs page's "Open full screen" card. */
+  fullscreenBlurb?: string;
 }
 
 export const WORKFLOW_TABS: Array<{
@@ -538,6 +543,21 @@ export const APPLETS: AppletDefinition[] = [
     Details: CommandGenieDetails,
     wide: true,
     demoPlacement: "both",
+  },
+  {
+    id: "dot-agents-dictation",
+    title: "Dot-agents with dictation",
+    description:
+      "Dot-phrases at the end of a dictated note launch agents whose results you review in the note",
+    workflow: "agentic",
+    icon: Zap,
+    Component: DotAgentsDictation,
+    detailsTitle: "How it works",
+    Details: DotAgentsDictationDetails,
+    wide: true,
+    demoPlacement: "fullscreen",
+    fullscreenBlurb:
+      "Dot-agents with dictation opens in its own full-viewport workspace with the Corti clinical design: capture bar, dictation editor with highlights, and review pop-ups that show every pipeline step behind each suggestion.",
   },
   {
     id: "recording-transcript",

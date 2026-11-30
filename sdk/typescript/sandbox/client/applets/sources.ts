@@ -6,6 +6,8 @@
  * plus the one domain/logic file that best explains the concept.
  */
 
+import dotAgentsPososServer from "../../server/lib/pososMcp.ts?raw";
+import dotAgentsPososRoute from "../../server/routes/posos.ts?raw";
 import type { SourceFile } from "../components/docs/CodeBlock";
 import playbackHighlightingTranscriptMessage from "./_shared/transcriptMessage.ts?raw";
 import ambientTsx from "./ambient-diarized/AmbientDiarized.tsx?raw";
@@ -25,6 +27,16 @@ import dictationSdkConfig from "./dictation-sdk/config.ts?raw";
 import dictationSdkTsx from "./dictation-sdk/DictationSdk.tsx?raw";
 import termsTsx from "./dictionary-terms/DictionaryTerms.tsx?raw";
 import termsLogic from "./dictionary-terms/terms.ts?raw";
+import dotAgentsTsx from "./dot-agents-dictation/DotAgentsDictation.tsx?raw";
+import dotAgentsAgents from "./dot-agents-dictation/dosageAgents.ts?raw";
+import dotAgentsPipeline from "./dot-agents-dictation/dosagePipeline.ts?raw";
+import dotAgentsRegistry from "./dot-agents-dictation/dotAgents.ts?raw";
+import dotAgentsPhrases from "./dot-agents-dictation/dotPhrases.ts?raw";
+import dotAgentsHelpers from "./dot-agents-dictation/helperAgents.ts?raw";
+import dotAgentsMarks from "./dot-agents-dictation/noteMarks.ts?raw";
+import dotAgentsPatient from "./dot-agents-dictation/patientAdjustments.ts?raw";
+import dotAgentsLookup from "./dot-agents-dictation/pososLookup.ts?raw";
+import dotAgentsUiLang from "./dot-agents-dictation/uiLang.ts?raw";
 import comparisonSectionTsx from "./formatting/ComparisonSection.tsx?raw";
 import comparisonConnectionTs from "./formatting/comparisonConnection.ts?raw";
 import formattingConfigTs from "./formatting/config.ts?raw";
@@ -129,6 +141,20 @@ const SOURCES: Record<string, SourceFile[]> = {
   "scribe-like-me": [
     { name: "ScribeLikeMe.tsx", code: scribeLikeMeTsx },
     { name: "agent.ts", code: scribeLikeMeAgent },
+  ],
+  "dot-agents-dictation": [
+    { name: "DotAgentsDictation.tsx", code: dotAgentsTsx },
+    { name: "dotAgents.ts", code: dotAgentsRegistry },
+    { name: "dotPhrases.ts", code: dotAgentsPhrases },
+    { name: "dosagePipeline.ts", code: dotAgentsPipeline },
+    { name: "dosageAgents.ts", code: dotAgentsAgents },
+    { name: "helperAgents.ts", code: dotAgentsHelpers },
+    { name: "pososLookup.ts", code: dotAgentsLookup },
+    { name: "patientAdjustments.ts", code: dotAgentsPatient },
+    { name: "uiLang.ts", code: dotAgentsUiLang },
+    { name: "noteMarks.ts", code: dotAgentsMarks },
+    { name: "server/lib/pososMcp.ts", code: dotAgentsPososServer },
+    { name: "server/routes/posos.ts", code: dotAgentsPososRoute },
   ],
   "my-note-style": [
     { name: "MyNoteStyle.tsx", code: myNoteStyleTsx },

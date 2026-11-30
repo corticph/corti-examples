@@ -35,6 +35,7 @@ import { getAppletSources } from "../applets/sources";
 import { type AppletWriteup, getAppletWriteup, isStepGuide } from "../applets/writeups";
 import { languageFor, type SourceFile } from "../components/docs/CodeBlock";
 import { WriteupSection } from "../components/docs/WriteupSection";
+import { PososCredentialsSection } from "../components/PososCredentialsSection";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { Input } from "../components/ui/input";
@@ -326,9 +327,8 @@ function DocsArticle({ applet }: { applet: AppletDefinition }) {
               </span>
               <p className="text-sm font-semibold text-foreground">Runs as a full-screen app</p>
               <p className="mx-auto max-w-md text-sm leading-relaxed text-muted-foreground">
-                {applet.title} opens in its own full-viewport workspace with the Corti clinical
-                design — capture bar, visit schedule, dictation editor, transcript, and note
-                generation side by side.
+                {applet.fullscreenBlurb ??
+                  `${applet.title} opens in its own full-viewport workspace with the Corti clinical design — capture bar, visit schedule, dictation editor, transcript, and note generation side by side.`}
               </p>
               <Button asChild>
                 <Link to={appletFullscreenPath(applet)}>Open full screen</Link>
@@ -566,6 +566,8 @@ export function Home() {
                 "Authenticate"
               )}
             </Button>
+
+            <PososCredentialsSection />
           </CardContent>
         </Card>
 

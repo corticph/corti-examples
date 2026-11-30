@@ -68,6 +68,7 @@ for titles, descriptions, and order.
 | [Wake-command agent](wake-command-agent/) | Wake-command gated chat UI with threaded agent memory |
 | [Conversational agent](conversational-agent/) | Always-on voice chat with speculative prefetch for instant responses |
 | [Command Genie](command-genie/) | Describe a command or nudge in plain language — an agent builds it for you |
+| [Dot-agents with dictation](dot-agents-dictation/) | Dot-phrases in a dictated note trigger agents: .dosage adds POSOS guideline doses for review |
 
 ### Extended workflows
 
