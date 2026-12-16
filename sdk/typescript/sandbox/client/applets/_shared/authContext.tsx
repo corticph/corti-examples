@@ -11,7 +11,7 @@
  *   </AppletAuthProvider>
  *
  * - authConfig.authToken  — current bearer token (empty string when not yet ready)
- * - authConfig.cluster    — Corti cluster id (e.g. "dev-weu", "prod-eun")
+ * - authConfig.cluster    — Corti cluster id (e.g. "eu", "us")
  * - authConfig.tenant     — Keycloak realm / tenant name
  * - authConfig.clientId   — OAuth client id (used to namespace per-client storage)
  * - authenticate()        — returns a fresh bearer token string (Promise<string>)

@@ -6,7 +6,7 @@
  * automatically by decoding the JWT `iss` claim
  * (https://auth.<cluster>.corti.app/realms/<tenant>), so all they need from the
  * host is a token and a way to refresh it. Passing only `refreshAccessToken`
- * is enough — including for non-prod clusters like dev-weu / staging-eu.
+ * is enough — including for non-prod clusters.
  *
  * PORTABILITY NOTE: in a standalone example, replace this hook with your own
  * token source — anything returning `{ accessToken, expiresIn? }`. Everything

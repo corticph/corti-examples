@@ -39,7 +39,7 @@ Populate the local environment file with the values below. The committed [.env.e
 | Variable | Value to use |
 | --- | --- |
 | `EHR_SQLITE_PATH` | Keep `./data/ehr-demo.sqlite` for this walkthrough. The application creates and seeds the local database on first use. |
-| `CORTI_ENVIRONMENT` | Your API client's **Environment ID**, such as `eu` or `us`. Replace the example's `staging-eu` unless your credentials are actually for staging. |
+| `CORTI_ENVIRONMENT` | Your API client's **Environment ID**, such as `eu` or `us`. |
 | `CORTI_TENANT_NAME` | Your API client's **Tenant name**, usually `base`. Do not use the project display name. |
 | `CORTI_CLIENT_ID` | The full **Client ID** of a client configured for **Embedded Assistant → ROPC (Resource Owner Password)**. |
 | `CORTI_USER_EMAIL` | Your demo Corti user's email, not the Console login identity. |

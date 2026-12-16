@@ -106,7 +106,7 @@ in your shell:
 ```env
 CORTI_CLIENT_ID=your-client-id
 CORTI_CLIENT_SECRET=your-client-secret
-CORTI_ENVIRONMENT=dev-weu
+CORTI_ENVIRONMENT=eu
 CORTI_TENANT_NAME=your-tenant
 ```
 

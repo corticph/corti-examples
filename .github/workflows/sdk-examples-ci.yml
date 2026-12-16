@@ -121,6 +121,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # next-agent-chat's agent singleton validates credentials at module
+      # scope, so `next build` needs placeholder env vars to collect page
+      # data. The template is a tracked .env.example; real values live in
+      # each user's gitignored .env.local.
+      - name: Provide env template (next-agent-chat)
+        if: matrix.project == 'react-next-agent-chat'
+        run: cp .env.example .env
+
       - name: Typecheck
         if: matrix.typecheck
         run: npm run typecheck

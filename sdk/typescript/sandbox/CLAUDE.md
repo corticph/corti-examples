@@ -77,7 +77,7 @@ Run a single test: `npx vitest run client/applets/_shared/offsetMap.test.ts` (or
 
 Most behavior can only be verified by driving the real UI against a live Corti cluster.
 
-- **Credentials and safety.** Credentials live on the server (`.env` or the home-page form). Live demos perform real writes (interactions, recordings, transcripts, documents, agents). Before testing, confirm the credentials target a non-prod cluster (e.g. `dev-weu`, `staging-eu`) and a disposable test tenant. Never print the client secret.
+- **Credentials and safety.** Credentials live on the server (`.env` or the home-page form). Live demos perform real writes (interactions, recordings, transcripts, documents, agents). Before testing, confirm the credentials target a non-prod cluster (e.g. a dev or staging environment) and a disposable test tenant. Never print the client secret.
 - **Playwright isn't a dependency.** Install it in an isolated temp dir so it doesn't race the dev server's `node_modules` (a local `npm i` collides with Vite and fails with `ENOTEMPTY`):
 
   ```bash
