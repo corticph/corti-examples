@@ -32,6 +32,7 @@ export interface AppletStrings {
   language: string;
   languageHint: string;
   clear: string;
+  copyNote: string;
   notAuthenticated: string;
   extractingStatus: string;
   lookingUpStatus: string;
@@ -51,19 +52,18 @@ export interface AppletStrings {
   toastAuthFirst: string;
   toastPososMissing: string;
   toastDrugNotFound: string;
+  toastCopied: string;
+  toastCopyFailed: string;
   toastAgentFailed: string;
   toastNoDrugsInPlan: string;
   toastDosageLookupFailed: string;
   noClinicalContext: string;
 
-  /* Editor */
-  placeholder: string;
-
   /* Review card */
-  pososDosage: string;
   addedToNote: string;
   indication: string;
   chooseIndication: string;
+  chooseDose: string;
   indicationAria: string;
   unspecified: string;
   dose: string;
@@ -73,6 +73,9 @@ export interface AppletStrings {
   colNature: string;
   colPatient: string;
   colConditions: string;
+  rowRuledOut: string;
+  agentPick: string;
+  agentMissing: string;
   readingNote: string;
   pososBusy: string;
   waiting: string;
@@ -89,7 +92,6 @@ export interface AppletStrings {
   trace: string;
   noteSent: string;
   exactDoseAria: string;
-  enterDose: string;
   doseMustBe: string;
 }
 
@@ -98,6 +100,7 @@ const EN: AppletStrings = {
   language: "Language",
   languageHint: "The interface of this applet, and the dose text added to the note.",
   clear: "Clear",
+  copyNote: "Copy note",
   notAuthenticated: "Not authenticated",
   extractingStatus: "Extracting drugs and indications…",
   lookingUpStatus: "Looking up {drugs} in POSOS…",
@@ -117,17 +120,17 @@ const EN: AppletStrings = {
   toastAuthFirst: "Authenticate with Corti first",
   toastPososMissing: "POSOS is not configured. Add POSOS credentials on the home page.",
   toastDrugNotFound: "Couldn't find {names} in the note",
+  toastCopied: "Note copied to the clipboard",
+  toastCopyFailed: "Couldn't copy the note",
   toastAgentFailed: "{title} failed",
   toastNoDrugsInPlan: "No drugs found in the plan",
   toastDosageLookupFailed: "Dosage lookup failed",
   noClinicalContext: "(No clinical context provided.)",
 
-  placeholder: "Start dictating a clinical note… End with .dosage to add guideline dosages.",
-
-  pososDosage: "POSOS dosage",
   addedToNote: "Added to note",
   indication: "Indication",
   chooseIndication: "Choose an indication…",
+  chooseDose: "Choose a dosage…",
   indicationAria: "POSOS indication",
   unspecified: "unspecified",
   dose: "Dose",
@@ -137,6 +140,9 @@ const EN: AppletStrings = {
   colNature: "Nature",
   colPatient: "Patient",
   colConditions: "Conditions",
+  rowRuledOut: "Ruled out by the note",
+  agentPick: "Most probable dose (ranked by the dose agent)",
+  agentMissing: "would change the answer",
   readingNote: "Reading the note",
   pososBusy: "Looking up in POSOS…",
   waiting: "Waiting",
@@ -153,7 +159,6 @@ const EN: AppletStrings = {
   trace: "Trace",
   noteSent: "Note sent to the extraction agent",
   exactDoseAria: "Exact dose",
-  enterDose: "Enter a dose",
   doseMustBe: "Dose must be {low}–{high} {unit}",
 };
 
@@ -162,6 +167,7 @@ const FR: AppletStrings = {
   language: "Langue",
   languageHint: "L'interface de cet applet, et le texte de posologie ajouté à la note.",
   clear: "Effacer",
+  copyNote: "Copier la note",
   notAuthenticated: "Non authentifié",
   extractingStatus: "Extraction des médicaments et indications…",
   lookingUpStatus: "Recherche de {drugs} dans POSOS…",
@@ -182,18 +188,17 @@ const FR: AppletStrings = {
   toastPososMissing:
     "POSOS n'est pas configuré. Ajoutez les identifiants POSOS sur la page d'accueil.",
   toastDrugNotFound: "Impossible de trouver {names} dans la note",
+  toastCopied: "Note copiée dans le presse-papiers",
+  toastCopyFailed: "Impossible de copier la note",
   toastAgentFailed: "Échec de {title}",
   toastNoDrugsInPlan: "Aucun médicament trouvé dans le plan",
   toastDosageLookupFailed: "Échec de la recherche de posologie",
   noClinicalContext: "(Aucun contexte clinique fourni.)",
 
-  placeholder:
-    "Commencez à dicter une note clinique… Terminez par .dosage pour ajouter les posologies de référence.",
-
-  pososDosage: "Posologie POSOS",
   addedToNote: "Ajouté à la note",
   indication: "Indication",
   chooseIndication: "Choisir une indication…",
+  chooseDose: "Choisir une posologie…",
   indicationAria: "Indication POSOS",
   unspecified: "non précisée",
   dose: "Dose",
@@ -203,6 +208,9 @@ const FR: AppletStrings = {
   colNature: "Nature",
   colPatient: "Patient",
   colConditions: "Conditions",
+  rowRuledOut: "Exclu par la note",
+  agentPick: "Posologie la plus probable (estimée par l'agent)",
+  agentMissing: "changerait la réponse",
   readingNote: "Lecture de la note",
   pososBusy: "Recherche dans POSOS…",
   waiting: "En attente",
@@ -219,7 +227,6 @@ const FR: AppletStrings = {
   trace: "Trace",
   noteSent: "Note envoyée à l'agent d'extraction",
   exactDoseAria: "Dose exacte",
-  enterDose: "Saisir une dose",
   doseMustBe: "La dose doit être comprise entre {low} et {high} {unit}",
 };
 

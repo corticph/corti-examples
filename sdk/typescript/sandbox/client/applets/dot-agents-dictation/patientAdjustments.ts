@@ -12,7 +12,14 @@
  *   - Renal entries are applied only when a stated CrCl, eGFR, or creatinine
  *     falls in the entry's range, compared in the same unit. Nothing is
  *     calculated or converted: eGFR is never compared with a CrCl range,
- *     CrCl is never derived from creatinine.
+ *     CrCl is never derived from creatinine. Dialysis or anuria stated is
+ *     renal impairment by definition (like the Child-Pugh class lookup) —
+ *     it points toward renal entries and colors the Renal badge, but it
+ *     never applies a renal dose: POSOS's CrCl bands can't be compared
+ *     with anything the note says. An entry that itself carries dialysis
+ *     or anuria is different: its "insuffisance rénale" label is that very
+ *     group, so it applies when the note states the dialysis and meets its
+ *     other criteria.
  *   - Hepatic entries that name severities (Léger, Modéré, Sévère) are
  *     applied only when the note states a matching severity.
  *   - Criteria of ONE type are matched (non-fitting entries dropped); criteria
@@ -450,6 +457,18 @@ export function groupsOf(d: PososDosage): AdjustmentGroup[] {
   return groups;
 }
 
+/**
+ * Renal impairment as the note states it: dialysis or anuria IS renal
+ * failure — a clinical implication, not a calculation, the same standing as
+ * the Child-Pugh class lookup. It points toward renal entries (doseRowFit)
+ * and turns the Renal check badge red (groupStatus), but never applies a
+ * renal dose on its own (satisfied): a dialysis patient's clearance sits
+ * under most of POSOS's CrCl bands, which the note can't be compared with.
+ */
+function renalStated(p: PatientContext): FactorStatus {
+  return p.dialysis === "present" || p.anuria === "present" ? "present" : p.renal;
+}
+
 /** The entry's first patient group, if any. */
 export function adjustmentGroup(d: PososDosage): AdjustmentGroup | null {
   return groupsOf(d)[0] ?? null;
@@ -507,8 +526,18 @@ function satisfied(group: AdjustmentGroup, d: PososDosage, p: PatientContext): b
           (p.hepaticSeverity != null && severities.includes(p.hepaticSeverity)))
       );
     }
-    case "renal":
+    case "renal": {
+      // An entry labelled "insuffisance rénale" that also carries dialysis
+      // or anuria: that group IS the renal failure — no kidney value is
+      // needed to compare (amoxicilline's "500 mg/24 h, hémodialyse,
+      // ≥ 40 kg" for a dialysed 70 kg adult). The entry's own criteria
+      // still decide — all stated and met, or none — and a paediatric-only
+      // entry never applies to an adult.
+      if (groupsOf(d).includes("dialysis") || groupsOf(d).includes("anuria")) {
+        return ageGroupFit(d, p) !== false && (criteriaOf(d).length === 0 || allCriteriaMet(d, p));
+      }
       return allCriteriaMet(d, p) && criteriaOf(d).some((c) => RENAL_KINDS.includes(c.kind));
+    }
     case "elderly":
       // Only by POSOS's own criteria, all stated and met — never by an age
       // threshold of ours. An entry with no criteria stays for the clinician.
@@ -554,6 +583,25 @@ export function applicableDosages(
   return adjusted.length > 0 ? adjusted : byGroups(false);
 }
 
+/**
+ * True when the note completes the entry's own patient requirements: every
+ * criterion stated and met, or its patient groups stated and satisfied —
+ * what applicableDosages auto-applies. When the deterministic pick is such
+ * an entry, the rules have decided and the ranker agent (dosageAgents.ts)
+ * is never asked; it only judges when the pick is the plain default while
+ * another entry is pending (see doseRowFit).
+ */
+export function appliedToPatient(d: PososDosage, p: PatientContext): boolean {
+  const groups = groupsOf(d);
+  // A stated age outside the entry's POSOS age groups (an adult for a
+  // paediatric-only regimen) rules it out — the same conflict doseRowFit
+  // shows on the row.
+  return (
+    ageGroupFit(d, p) !== false &&
+    (allCriteriaMet(d, p) || (groups.length > 0 && groups.every((g) => satisfied(g, d, p))))
+  );
+}
+
 /* ------------------------------ Checks ------------------------------- */
 
 /** Compare criteria of the given kinds across entries: met, not met, or not comparable. */
@@ -578,11 +626,18 @@ function groupStatus(
   p: PatientContext,
 ): { status: FactorStatus; note?: Localized } {
   if (group === "elderly") {
-    if (entries.some((d) => criteriaOf(d).length === 0)) {
-      // An elderly entry without criteria: only the clinician can decide.
-      return { status: "unknown" };
+    // An entry without criteria states no threshold of POSOS's own, so it can
+    // never be ruled out — only the clinician can decide.
+    const thresholdless = entries.some((d) => criteriaOf(d).length === 0);
+    const status: FactorStatus = thresholdless ? "unknown" : criteriaStatus(entries, null, p);
+    // A stated age always makes a separate elderly dose worth a red badge:
+    // there is no age threshold of our own to judge with, so the clinician
+    // checks. Criteria of their own still decide: all stated and failed →
+    // absent (hidden), all stated and met → present (warn).
+    if (p.age != null && status !== "absent") {
+      return { status: "present" };
     }
-    return { status: criteriaStatus(entries, null, p) };
+    return { status };
   }
   if (group === "renal") {
     const comparable = entries.some((d) =>
@@ -600,7 +655,7 @@ function groupStatus(
         },
       };
     }
-    return { status: p.renal };
+    return { status: renalStated(p) };
   }
   if (group === "hepatic" && p.hepatic === "present") {
     const severities = [...new Set(entries.flatMap(hepaticSeverities))];
@@ -637,6 +692,217 @@ function groupStatus(
   };
 }
 
+/* -------------------------- Dropdown row tone ------------------------- */
+
+/**
+ * How one dosage-dropdown row relates to the note:
+ *
+ *   - "ruledOut": the note contradicts the entry — a stated value outside one
+ *     of its criteria bands (70 kg vs "Poids ≤ 40 kg"), a stated age outside
+ *     its age groups (58 years vs "Enfant"), or a patient group the note
+ *     rules out. Never amber; shown like any other row.
+ *   - "pending": nothing contradicts it, something is missing, and the note
+ *     points toward it — it states one of the entry's own patient groups
+ *     (renal impairment for a renal entry), or meets one of its criteria
+ *     while every group of the entry is stated. Amber with a "?".
+ *   - "neutral": everything else — default regimens, entries the note fully
+ *     meets, and entries whose distinguishing group the note never mentions.
+ *
+ * A group implied by another group of the same entry isn't evidence:
+ * renal impairment stated doesn't point toward an "insuffisance rénale ·
+ * hémodialyse" entry — dialysis is what sets it apart, and the note doesn't
+ * say it. Neither is a met criterion while a group is unknown (70 kg fits
+ * "Poids ≥ 40 kg" for every adult, dialysed or not). The implication works
+ * across entries, though: dialysis or anuria stated IS renal impairment
+ * (renalStated), so a renal row the note can't compare its CrCl band with
+ * is pending, not neutral — the note points toward it without ever
+ * applying it.
+ *
+ * `missing` and `conflicts` say why, for the row's tooltip.
+ */
+export type DoseRowTone = "ruledOut" | "pending" | "neutral";
+
+export interface DoseRowFit {
+  tone: DoseRowTone;
+  missing: Localized[];
+  conflicts: Localized[];
+}
+
+const CRITERION_NAME: Record<UiLang, Record<CriterionKind, string>> = {
+  en: { age: "Age", weight: "Weight", crcl: "CrCl", egfr: "eGFR", creatinine: "Creatinine" },
+  fr: { age: "Âge", weight: "Poids", crcl: "CrCl", egfr: "eGFR", creatinine: "Créatinine" },
+};
+
+const PEDIATRIC_AGE_GROUPS = ["Nouveau-né", "Nourrisson", "Enfant", "Adolescent"];
+const ADULT_AGE_GROUPS = ["Adulte", "Senior"];
+
+/**
+ * false when a stated age clearly falls outside the entry's POSOS age groups:
+ * an adult (≥ 18) for a paediatric-only entry, a child under 12 for an
+ * adult-only one. null otherwise — the teenage years are left to the
+ * clinician (adult doses often start at 12 or 15). Used twice: doseRowFit
+ * (the row's tooltip) and the automatic pick's guards (satisfied, appliedToPatient) —
+ * an adult never gets a paediatric-only twin entry, and the ranker agent is
+ * never asked to judge one.
+ */
+function ageGroupFit(d: PososDosage, p: PatientContext): boolean | null {
+  const groups = d.patient?.ageGroups ?? [];
+  if (p.age == null || groups.length === 0) {
+    return null;
+  }
+  if (p.age >= 18 && groups.every((g) => PEDIATRIC_AGE_GROUPS.includes(g))) {
+    return false;
+  }
+  if (p.age < 12 && groups.every((g) => ADULT_AGE_GROUPS.includes(g))) {
+    return false;
+  }
+  return null;
+}
+
+type GroupFit = "met" | "partial" | "unknown" | "failed";
+
+const STATUS_FIT: Record<FactorStatus, GroupFit> = {
+  present: "met",
+  absent: "failed",
+  unknown: "unknown",
+};
+
+/**
+ * Does the note state this entry's patient group? null when the group is
+ * decided by the entry's criteria alone (elderly entries with criteria,
+ * renal entries whose kidney band the note can be compared with).
+ * "partial": stated, but a detail the entry needs is missing (hepatic
+ * severity).
+ */
+function groupFit(group: AdjustmentGroup, d: PososDosage, p: PatientContext): GroupFit | null {
+  switch (group) {
+    case "dialysis":
+      return STATUS_FIT[p.dialysis];
+    case "anuria":
+      return STATUS_FIT[p.anuria];
+    case "cardiac":
+      return STATUS_FIT[p.heartFailure];
+    case "renal": {
+      const decidedByCriteria = criteriaOf(d).some(
+        (c) => RENAL_KINDS.includes(c.kind) && meets(c, p) != null,
+      );
+      // Dialysis/anuria stated is renal impairment by definition
+      // (renalStated): the note points toward the row even when its CrCl
+      // band can't be compared with anything the note says.
+      return decidedByCriteria ? null : STATUS_FIT[renalStated(p)];
+    }
+    case "hepatic": {
+      if (p.hepatic !== "present") {
+        return STATUS_FIT[p.hepatic];
+      }
+      const severities = hepaticSeverities(d);
+      if (severities.length === 0) {
+        return "met";
+      }
+      if (p.hepaticSeverity == null) {
+        return "partial";
+      }
+      return severities.includes(p.hepaticSeverity) ? "met" : "failed";
+    }
+    default:
+      return criteriaOf(d).length > 0 ? null : "unknown";
+  }
+}
+
+export function doseRowFit(d: PososDosage, p: PatientContext): DoseRowFit {
+  const missing: Localized[] = [];
+  const conflicts: Localized[] = [];
+  let criterionMet = false;
+  let groupStated = false;
+  let groupUnknown = false;
+
+  for (const c of criteriaOf(d)) {
+    const met = meets(c, p);
+    const name = (lang: UiLang) => CRITERION_NAME[lang][c.kind];
+    if (met === true) {
+      criterionMet = true;
+    } else if (met === false) {
+      const m = patientMeasure(c.kind, p);
+      conflicts.push({
+        en: `${name("en")} ${formatNumber(m.value)} ${m.unit}, POSOS ${formatCriterion(c, p)}`,
+        fr: `${name("fr")} ${formatNumber(m.value)} ${m.unit}, POSOS ${formatCriterion(c, p, "fr")}`,
+      });
+    } else {
+      // A value in another unit or kind (CrCl stated, POSOS band in eGFR)
+      // is never converted: the criterion stays unknown.
+      missing.push({
+        en: `${name("en")}: not in the note`,
+        fr: `${name("fr")} : non précisé dans la note`,
+      });
+    }
+  }
+
+  if (ageGroupFit(d, p) === false) {
+    const groups = d.patient.ageGroups.join("/");
+    conflicts.push({
+      en: `Age ${p.age} years, POSOS ${groups}`,
+      fr: `Âge ${p.age} ans, POSOS ${groups}`,
+    });
+  }
+
+  const groups = groupsOf(d);
+  const impliesRenal = groups.includes("dialysis") || groups.includes("anuria");
+  for (const group of groups) {
+    const fit = groupFit(group, d, p);
+    const label = (lang: UiLang) => groupLabel(group, lang);
+    if (group === "renal" && impliesRenal && fit !== "failed") {
+      continue; // implied by dialysis/anuria: neither evidence nor missing
+    }
+    if (fit === "met") {
+      groupStated = true;
+    } else if (fit === "partial") {
+      groupStated = true;
+      missing.push({
+        en: "Hepatic severity: not in the note",
+        fr: "Sévérité hépatique : non précisée dans la note",
+      });
+    } else if (fit === "unknown") {
+      groupUnknown = true;
+      missing.push({
+        en: `${label("en")}: not in the note`,
+        fr: `${label("fr")} : non précisé dans la note`,
+      });
+    } else if (fit === "failed") {
+      conflicts.push({
+        en: `${label("en")}: ruled out by the note`,
+        fr: `${label("fr")} : exclu par la note`,
+      });
+    }
+  }
+  for (const condition of otherConditions(d)) {
+    // Conditions the extraction doesn't look for: always unknown.
+    groupUnknown = true;
+    missing.push({
+      en: `${condition}: not in the note`,
+      fr: `${condition} : non précisé dans la note`,
+    });
+  }
+
+  const tone: DoseRowTone =
+    conflicts.length > 0
+      ? "ruledOut"
+      : missing.length > 0 && (groupStated || (criterionMet && !groupUnknown))
+        ? "pending"
+        : "neutral";
+  return { tone, missing, conflicts };
+}
+
+/**
+ * An entry the note neither applies nor rules out, but points toward (see
+ * doseRowFit). The automatic pick must not recommend another entry over
+ * it — the green fill in the dosage dropdown is withdrawn and the pending
+ * row shows amber with a "?" instead, so the clinician resolves the
+ * missing facts before choosing.
+ */
+export function pendingAdjustment(d: PososDosage, p: PatientContext): boolean {
+  return doseRowFit(d, p).tone === "pending";
+}
+
 /** POSOS's own criterion for a group, if any, e.g. " (≥ 80 years, ≤ 60 kg)". */
 function groupDetail(group: AdjustmentGroup, entries: PososDosage[], p: PatientContext): Localized {
   if (group === "hepatic") {
@@ -662,14 +928,15 @@ function groupDetail(group: AdjustmentGroup, entries: PososDosage[], p: PatientC
     : { en: "", fr: "" };
 }
 
-/** The hint tail when the note doesn't state the group, e.g. "not in the note". */
+/** The hint tail of a check badge, e.g. "not in the note" or the stated age. */
 function hintFor(level: DoseCheck["level"], group: AdjustmentGroup, p: PatientContext): Localized {
+  if (group === "elderly" && p.age != null) {
+    return { en: `age ${p.age}`, fr: `âge ${p.age}` };
+  }
   if (level === "warn") {
     return { en: "in the note", fr: "dans la note" };
   }
-  return group === "elderly" && p.age != null
-    ? { en: `age ${p.age}`, fr: `âge ${p.age}` }
-    : { en: "not in the note", fr: "non précisé dans la note" };
+  return { en: "not in the note", fr: "non précisé dans la note" };
 }
 
 /** The criterion kind's clinical shorthand, e.g. "CrCl" / "créatinine". */

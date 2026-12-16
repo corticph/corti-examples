@@ -174,7 +174,11 @@ export interface AppletDefinition {
    * "fullscreen"/"both" applets.
    */
   demoPlacement?: "embedded" | "fullscreen" | "both";
-  /** What the full-screen app contains, shown on the docs page's "Open full screen" card. */
+  /**
+   * Optional text on the docs page's "Open full screen" card. When set, the
+   * card shows the "Runs as a full-screen app" heading and this blurb; without
+   * one, the card shows just the icon and the open button.
+   */
   fullscreenBlurb?: string;
 }
 
@@ -216,6 +220,8 @@ export const APPLETS: AppletDefinition[] = [
     Details: SpeechFlexDetails,
     wide: true,
     demoPlacement: "fullscreen",
+    fullscreenBlurb:
+      "Speech Flex opens in its own full-viewport workspace with the Corti clinical design — capture bar, visit schedule, dictation editor, transcript, and note generation side by side.",
   },
   {
     id: "languages",
@@ -556,8 +562,6 @@ export const APPLETS: AppletDefinition[] = [
     Details: DotAgentsDictationDetails,
     wide: true,
     demoPlacement: "fullscreen",
-    fullscreenBlurb:
-      "Dot-agents with dictation opens in its own full-viewport workspace with the Corti clinical design: capture bar, dictation editor with highlights, and review pop-ups that show every pipeline step behind each suggestion.",
   },
   {
     id: "recording-transcript",
@@ -665,6 +669,8 @@ export const APPLETS: AppletDefinition[] = [
     Details: MyNoteStyleDetails,
     wide: true,
     demoPlacement: "fullscreen",
+    fullscreenBlurb:
+      "My Note Style opens in its own full-viewport workspace with the Corti clinical design — capture bar, visit schedule, dictation editor, transcript, and note generation side by side.",
   },
   {
     id: "real-time-nudge",

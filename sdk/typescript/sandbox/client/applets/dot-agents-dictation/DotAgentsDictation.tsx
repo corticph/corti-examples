@@ -17,8 +17,8 @@
  * `demoPlacement: "fullscreen"`):
  *
  *   ┌───────────────────────────────────────────────────────────────┐
- *   │ Capture bar: mic · dot-phrase flash · status · Clear ·       │
- *   │               language setting                                 │
+ *   │ Capture bar: mic · dot-phrase flash · status · Copy · Clear · │
+ *   │               language setting                                │
  *   ├───────────────────────────────────────────────────────────────┤
  *   │           centered dictation editor                            │
  *   │     (drug highlights + review pop-ups)                        │
@@ -35,7 +35,16 @@
 import type { CortiDictation, TranscriptEventDetail } from "@corti/dictation-web";
 import type { Corti } from "@corti/sdk";
 import { CortiClient } from "@corti/sdk";
-import { AlertTriangle, Check, KeyRound, Loader2, Mic, Settings2, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  KeyRound,
+  Loader2,
+  Mic,
+  Settings2,
+  Trash2,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -102,7 +111,6 @@ function buildDictationConfig(primaryLanguage: string, agents: DotAgent[]) {
 /* ------------------------------------------------------------------ */
 
 const REVIEW_DOSE_ATTR = "data-dosage-dose";
-const REVIEW_DOSE_CLS = "font-mono text-sm font-normal text-success";
 
 /** Highlight class for a drug name under review, by lookup and review state. */
 function reviewSpanClass(
@@ -344,8 +352,10 @@ export function DotAgentsDictation() {
         // Re-confirming after Edit: replace the dose already in the note.
         existing.textContent = dosage;
       } else {
+        // Plain note text: no class of its own, so the dose inherits the
+        // editor's font, size, and color like the rest of the note. Only
+        // the attribute marks it for Edit/Remove.
         const dose = document.createElement("span");
-        dose.className = REVIEW_DOSE_CLS;
         dose.setAttribute(REVIEW_DOSE_ATTR, String(index));
         dose.textContent = dosage;
         span.after(" ", dose);
@@ -480,6 +490,18 @@ export function DotAgentsDictation() {
     }
     const agent = match.phrase;
 
+    // A run needs the app connected and the agent's external services ready:
+    // check before touching the note, so the trigger survives and can be
+    // fired again once the missing piece is in place.
+    if (!runAgent) {
+      toast.error(s.toastAuthFirst);
+      return;
+    }
+    if (agent.requires.includes("posos") && !pososReady) {
+      toast.error(s.toastPososMissing);
+      return;
+    }
+
     // Flash the recognized trigger, then remove it from the note.
     setPhraseFlash(agent.trigger);
     if (flashTimer.current) {
@@ -491,15 +513,6 @@ export function DotAgentsDictation() {
     suppressingRef.current = false;
     syncDraft();
     setInterim("");
-
-    if (!runAgent) {
-      toast.error(s.toastAuthFirst);
-      return;
-    }
-    if (agent.requires.includes("posos") && !pososReady) {
-      toast.error(s.toastPososMissing);
-      return;
-    }
 
     setReview({});
     setOpenDrug(null);
@@ -524,6 +537,16 @@ export function DotAgentsDictation() {
         setRunningAgent(null);
       });
   }, [runAgent, pososReady, syncDraft, lang, s]);
+
+  // Clear a pending flash timer on unmount.
+  useEffect(
+    () => () => {
+      if (flashTimer.current) {
+        clearTimeout(flashTimer.current);
+      }
+    },
+    [],
+  );
 
   const scheduleDetection = useCallback(() => {
     if (detectTimer.current) {
@@ -599,6 +622,15 @@ export function DotAgentsDictation() {
     setOpenDrug(null);
   }, []);
 
+  /** Copy the note's plain text to the clipboard, doses included. */
+  const copyNote = useCallback(() => {
+    const text = adapterRef.current?.getPlainText?.() ?? "";
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => toast.success(s.toastCopied))
+      .catch(() => toast.error(s.toastCopyFailed));
+  }, [s]);
+
   const statusLabel = useMemo(() => {
     if (!runningAgent) {
       return undefined;
@@ -655,6 +687,10 @@ export function DotAgentsDictation() {
                 {statusLabel}
               </span>
             )}
+            <Button type="button" variant="ghost" size="sm" onClick={copyNote}>
+              <Copy className="h-3.5 w-3.5" />
+              {s.copyNote}
+            </Button>
             <Button type="button" variant="ghost" size="sm" onClick={clearEditor}>
               <Trash2 className="h-3.5 w-3.5" />
               {s.clear}
@@ -737,9 +773,6 @@ export function DotAgentsDictation() {
               data-testid="dot-agents-editor"
               className={cn(
                 "min-h-[60dvh] w-full rounded-md border border-border bg-background px-5 py-4 text-[15px] leading-relaxed text-foreground outline-none transition-colors focus:border-foreground/30",
-                "[&:empty]:before:text-muted-foreground/60 [&:empty]:before:content-['Start_dictating_a_clinical_note…_End_with_.dosage_to_add_guideline_dosages.']",
-                lang === "fr" &&
-                  "[&:empty]:before:content-['Commencez_à_dicter_une_note_clinique…_Terminez_par_.dosage_pour_ajouter_les_posologies_de_référence.']",
               )}
             />
             {interim && <p className="px-5 text-[13px] italic text-muted-foreground">{interim}</p>}
@@ -822,7 +855,7 @@ export function DotAgentsDictation() {
               conditions={selectableConditions(openRun)}
               dosages={selectableDosages(openRun)}
               lang={lang}
-              onChooseIndication={(c) => chooseIndication(openDrug, c)}
+              onChooseIndication={(c) => chooseIndication(openDrug, c, runAgent)}
               onChooseDosage={(d) => chooseDosage(openDrug, d)}
               onChooseAmount={(n) => chooseDoseAmount(openDrug, n)}
               onConfirm={() => confirmDose(openDrug)}

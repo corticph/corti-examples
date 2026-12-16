@@ -12,6 +12,11 @@
  *   6. Select dose: deterministic pick of the adult starting/standard dose,
  *      or a patient-specific dose when the note states what it is for
  *      (patientAdjustments.ts); anything not applied becomes a check badge.
+ *      When the rules can't decide — a candidate the note points toward
+ *      without completing its criteria, and the fallback default pick —
+ *      a third tool-less agent judges the most probable entry instead
+ *      (rankDose below): a probabilistic suggestion, shown differently
+ *      from the rules' own picks.
  *
  * Every step records what went in, what came back (raw POSOS responses
  * verbatim) and how long it took, so the panel can show exactly what
@@ -20,20 +25,24 @@
  * afterwards (chooseIndication) without another POSOS call.
  */
 import { useSyncExternalStore } from "react";
-import { EXTRACTION_AGENT, MATCH_AGENT } from "./dosageAgents";
+import { EXTRACTION_AGENT, MATCH_AGENT, RANK_AGENT } from "./dosageAgents";
 import type { AgentRunner } from "./helperAgents";
 import { collectEvidence } from "./noteMarks";
 import { parseJsonReply } from "./parseJsonReply";
 import {
   applicableDosages,
+  appliedToPatient,
   criteriaPenalty,
   describeAdjustment,
+  doseRowFit,
   groupLabel,
   intervalConstraints,
   NO_PATIENT_FACTORS,
+  pendingAdjustment,
   toPatientContext,
 } from "./patientAdjustments";
 import {
+  brandLevelClinicalDrugs,
   buildClinicalDrugQueries,
   collectHints,
   declaredIngredients,
@@ -174,8 +183,11 @@ function callDetails(label: string, call: PososCallRecord): StepDetail[] {
  * Run the full pipeline for `context` (the note text before `.dosage`).
  * Resolves with the finished run; progress is observable via useDosageRun().
  * `lang` only sets the evidence hover labels' language (see noteMarks.ts);
- * the pipeline's own steps, summaries and reasons always stay English —
- * they are the technical record of what happened (the trace), not UI chrome.
+ * the pipeline's own steps, summaries and reasons stay English —
+ * they are the technical record of what happened (the trace), not UI
+ * chrome. The one exception is a drug's failure message (DrugRun.error):
+ * the review card shows it to the clinician, so it is localized (en/fr,
+ * see types.ts), with its English side doubling as the trace's text.
  */
 export async function runDosagePipeline(
   context: string,
@@ -260,7 +272,12 @@ export async function runDosagePipeline(
       (drug): DrugRun => ({
         drug,
         status: drug.doseInText ? "skipped" : "pending",
-        error: drug.doseInText ? `Dose already in note (${drug.doseInText})` : undefined,
+        error: drug.doseInText
+          ? {
+              en: `Dose already in note (${drug.doseInText})`,
+              fr: `Posologie déjà présente dans la note (${drug.doseInText})`,
+            }
+          : undefined,
         steps: drug.doseInText
           ? []
           : [
@@ -286,20 +303,27 @@ export async function runDosagePipeline(
 
 const MAX_MONOGRAPH_ATTEMPTS = 4;
 
-/** Step 6 for one monograph + condition: the dose, or why there isn't one. */
+/** Step 6 for one monograph + condition: the dose, or why there isn't one.
+ * The why (`error`) is what the review card shows, in both UI languages;
+ * `summary` stays the trace's English line. */
 function pickDose(
   source: Pick<FetchedMonograph, "mvCode" | "monograph">,
   condition: string,
   patient: PatientContext,
-): { result?: DoseSelection; summary: string; details: StepDetail[] } {
+): { result?: DoseSelection; summary: string; error?: Localized; details: StepDetail[] } {
   const mono = source.monograph;
   const candidates = dosagesForCondition(mono, condition);
   const picked = selectDosage(applicableDosages(candidates, patient), (d) =>
     criteriaPenalty(d, patient),
   );
   if (!picked) {
+    const summary = `POSOS lists no dose for "${condition}"`;
     return {
-      summary: `POSOS lists no dose for "${condition}"`,
+      summary,
+      error: {
+        en: summary,
+        fr: `POSOS ne liste aucune posologie pour « ${condition} »`,
+      },
       details: [
         {
           kind: "list",
@@ -310,6 +334,137 @@ function pickDose(
     };
   }
   return doseOutcome(source, condition, candidates, picked.entry, picked.reason, patient);
+}
+
+/**
+ * Step 6b: the rules couldn't decide — a candidate is pending (the note
+ * points toward it without completing its criteria, see doseRowFit) and
+ * the deterministic pick would be the plain default. Ask the ranker agent
+ * (dosageAgents.ts) for the most probable entry instead: a judgment the
+ * rules can't make, never an override — RULED OUT entries are withheld
+ * from it, and its answer is dropped unless it survives the rules' own
+ * validation. Returns:
+ *   - "picked": the validated suggestion (doseOutcome carries agentPick
+ *     and the agent's trace details).
+ *   - "dropped": the agent was asked but its answer didn't survive — the
+ *     rules' pick stands and the trace records what the agent was given
+ *     and replied, because a silent drop would be undiagnosable (and the
+ *     dropdown shows nothing: pending rows carry no mark of their own).
+ *   - null: never asked — no runner, no pending entry, or the rules
+ *     decided on their own (the pick applies to the patient).
+ */
+async function rankDose(
+  runAgent: AgentRunner | null,
+  source: Pick<FetchedMonograph, "mvCode" | "monograph">,
+  condition: string,
+  patient: PatientContext,
+  rules: { result?: DoseSelection },
+): Promise<
+  | { kind: "picked"; outcome: { result: DoseSelection; summary: string; details: StepDetail[] } }
+  | { kind: "dropped"; details: StepDetail[] }
+  | null
+> {
+  const candidates = dosagesForCondition(source.monograph, condition);
+  // Ceilings and free-text entries are limits to check, not regimens to
+  // pick — the same entries applicableDosages keeps out of the auto-pick.
+  const regimens = candidates.filter((d) => d.nature !== "Maximale" && d.nature !== "Autre");
+  const pending = candidates.filter((d) => pendingAdjustment(d, patient));
+  if (
+    !runAgent ||
+    !rules.result ||
+    pending.length === 0 ||
+    regimens.length === 0 ||
+    appliedToPatient(rules.result.entry, patient)
+  ) {
+    return null;
+  }
+  const verdict = (d: PososDosage) => {
+    const fit = doseRowFit(d, patient);
+    if (fit.tone === "ruledOut") {
+      return `RULED OUT — ${fit.conflicts.map((c) => c.en).join("; ")}`;
+    }
+    if (fit.tone === "pending") {
+      return `PENDING — the note points toward it, missing: ${fit.missing.map((m) => m.en).join("; ")}`;
+    }
+    return "default — no patient-specific criteria decided";
+  };
+  const lines = regimens.map((d, i) => `${i + 1}. ${describeDosage(d)} — ${verdict(d)}`);
+  const reply = await runAgent(
+    RANK_AGENT,
+    `Patient factors stated in the note: ${describePatient(patient)}\n\nDosage entries for "${condition}":\n${lines.join("\n")}`,
+  );
+  const parsed = parseJsonReply<{ index?: number; reason?: string; missingFact?: string }>(reply);
+  const entry =
+    parsed?.index != null && Number.isInteger(parsed.index)
+      ? regimens[parsed.index - 1]
+      : undefined;
+  if (!entry || doseRowFit(entry, patient).tone === "ruledOut") {
+    const why = !reply.trim()
+      ? "the agent replied with no text"
+      : !parsed
+        ? "the reply contained no JSON object"
+        : parsed.index == null || !Number.isInteger(parsed.index)
+          ? "the reply named no entry index"
+          : !entry
+            ? `the reply's index ${parsed.index} is out of range (1-${regimens.length})`
+            : "the entry it named is ruled out by the note";
+    return {
+      kind: "dropped",
+      details: [
+        {
+          kind: "text",
+          label: "Why the rules can't decide",
+          value: `The note points toward ${pending.length === 1 ? "one entry" : `${pending.length} entries`} without completing their criteria; the deterministic pick would be the default regimen`,
+        },
+        {
+          kind: "list",
+          label: "Entries given to the ranker agent (with the rules' verdicts)",
+          items: lines,
+        },
+        {
+          kind: "text",
+          label: "Ranker agent answer dropped",
+          value: `${why} — no suggestion is shown (a pending entry withdrew the rules' own)`,
+        },
+        { kind: "json", label: "Ranker agent reply (raw)", value: reply },
+      ],
+    };
+  }
+  const reason = parsed?.reason?.trim() || "Ranked most probable for this patient.";
+  const missingFact = parsed?.missingFact?.trim();
+  return {
+    kind: "picked",
+    outcome: doseOutcome(source, condition, candidates, entry, reason, patient, {
+      reason,
+      ...(missingFact ? { missingFact } : {}),
+      details: [
+        {
+          kind: "text",
+          label: "Why the rules can't decide",
+          value: `The note points toward ${pending.length === 1 ? "one entry" : `${pending.length} entries`} without completing their criteria; the deterministic pick would be the default regimen`,
+        },
+        {
+          kind: "list",
+          label: "Entries given to the ranker agent (with the rules' verdicts)",
+          items: lines,
+        },
+        ...(missingFact
+          ? [
+              {
+                kind: "text" as const,
+                label: "Fact that would change the answer",
+                value: missingFact,
+              },
+            ]
+          : []),
+        {
+          kind: "json",
+          label: "Ranker agent reply (raw)",
+          value: reply,
+        },
+      ],
+    }),
+  };
 }
 
 /** One line for the trace, e.g. "renal function 25 mL/min, dialysis". */
@@ -355,7 +510,10 @@ function doseWithRoute(entry: PososDosage, amount?: number): Localized {
   };
 }
 
-/** The result + dose-step record for one chosen dosage entry. */
+/** The result + dose-step record for one chosen dosage entry. `agent` set
+ *  marks a ranker-agent suggestion (see rankDose): the entry is a judgment,
+ *  not a rule's conclusion, so the result carries `agentPick` and the trace
+ *  gains the verdicts, the pick, and the raw reply. */
 function doseOutcome(
   source: Pick<FetchedMonograph, "mvCode" | "monograph">,
   condition: string,
@@ -363,6 +521,12 @@ function doseOutcome(
   entry: PososDosage,
   reason: string,
   patient: PatientContext,
+  agent?: {
+    reason: string;
+    missingFact?: string;
+    /** Trace: why the rules can't decide, the verdicts, the raw reply. */
+    details: StepDetail[];
+  },
 ): { result: DoseSelection; summary: string; details: StepDetail[] } {
   const dosage = doseWithRoute(entry);
   const { adjustedFor, check } = describeAdjustment(candidates, entry, patient);
@@ -381,8 +545,20 @@ function doseOutcome(
       adjustedFor,
       ...(intervals.length > 0 ? { intervals } : {}),
       check,
+      ...(agent
+        ? {
+            agentPick: {
+              reason: agent.reason,
+              ...(agent.missingFact ? { missingFact: agent.missingFact } : {}),
+            },
+          }
+        : {}),
     },
-    summary: adjustedFor ? `${dosage.en} (${adjustedFor.en})` : dosage.en,
+    summary: agent
+      ? `${dosage.en} (most probable per the ranker agent)`
+      : adjustedFor
+        ? `${dosage.en} (${adjustedFor.en})`
+        : dosage.en,
     details: [
       { kind: "text", label: "Why this entry", value: reason },
       { kind: "text", label: "Patient factors", value: describePatient(patient) },
@@ -414,6 +590,7 @@ function doseOutcome(
         label: "Chosen POSOS dosage entry (verbatim)",
         value: entry,
       },
+      ...(agent?.details ?? []),
     ],
   };
 }
@@ -538,8 +715,16 @@ export function selectableConditions(drugRun: DrugRun): string[] {
 /**
  * The clinician picked a different POSOS indication for drug `index`:
  * re-select the dose from the monographs already fetched (no POSOS call).
+ * When the rules can't decide, the ranker agent (`runAgent`, when the app
+ * is connected) re-judges the most probable entry in the background and
+ * replaces the suggestion; without it the rules' fallback suggestion
+ * stands, uncolored.
  */
-export function chooseIndication(index: number, condition: string) {
+export function chooseIndication(
+  index: number,
+  condition: string,
+  runAgent: AgentRunner | null = null,
+) {
   if (!run) {
     return;
   }
@@ -548,8 +733,9 @@ export function chooseIndication(index: number, condition: string) {
   if (!drugRun || !source) {
     return;
   }
+  const runId = run.id;
   const pick = pickDose(source, condition, run.patient);
-  update(run.id, (r) => ({
+  update(runId, (r) => ({
     ...r,
     drugs: r.drugs.map((d, i) =>
       i === index
@@ -557,13 +743,62 @@ export function chooseIndication(index: number, condition: string) {
             ...d,
             status: pick.result ? "done" : "failed",
             result: pick.result,
-            error: pick.result ? undefined : pick.summary,
+            error: pick.result ? undefined : pick.error,
             indicationChosenByClinician: true,
             doseChosenByClinician: false,
           }
         : d,
     ),
   }));
+  void rankDose(runAgent, source, condition, run.patient, pick)
+    .then((ranked) => {
+      // Only a validated suggestion replaces the result; a dropped answer
+      // keeps the rules' pick (its trace details belong to the lookup's dose
+      // step, which this background path doesn't rewrite).
+      if (!ranked || ranked.kind !== "picked") {
+        return;
+      }
+      const outcome = ranked.outcome;
+      update(runId, (r) => {
+        const d = r.drugs[index];
+        // The clinician moved on — another indication, or a dosage already
+        // picked: keep their state, drop the stale suggestion.
+        if (!d?.result || d.result.condition !== condition || d.doseChosenByClinician) {
+          return r;
+        }
+        return {
+          ...r,
+          drugs: r.drugs.map((x, i) => (i === index ? { ...x, result: outcome.result } : x)),
+        };
+      });
+    })
+    .catch((e) => {
+      // The background ranker call failed (agent or network): record it in
+      // the drug's dose step instead of surfacing an unhandled rejection —
+      // a silent failure here would be undiagnosable.
+      const message = e instanceof Error ? e.message : String(e);
+      update(runId, (r) => ({
+        ...r,
+        drugs: r.drugs.map((d, i) =>
+          i === index
+            ? {
+                ...d,
+                steps: d.steps.map((s) =>
+                  s.id === "dose"
+                    ? {
+                        ...s,
+                        details: [
+                          ...s.details,
+                          { kind: "text" as const, label: "Ranker agent failed", value: message },
+                        ],
+                      }
+                    : s,
+                ),
+              }
+            : d,
+        ),
+      }));
+    });
 }
 
 /** Text match first; ask the matching agent only when that's inconclusive. */
@@ -602,8 +837,25 @@ async function matchIndication(
     label: "Matching agent reply (raw)",
     value: reply,
   });
-  const condition = parsed?.index != null ? conditions[parsed.index - 1] : undefined;
-  return { condition, method: "matching agent", details };
+  // A null index is a legitimate "no match" (the prompt allows it); anything
+  // that isn't an integer in range is unusable — say so in the trace instead
+  // of indexing the array by coercion (rankDose validates the same way).
+  const index = parsed?.index;
+  if (index != null && (!Number.isInteger(index) || index < 1 || index > conditions.length)) {
+    details.push({
+      kind: "text",
+      label: "Matching agent answer unusable",
+      value: !Number.isInteger(index)
+        ? `the reply's index ${JSON.stringify(index)} is not a number`
+        : `the reply's index ${index} is out of range (1-${conditions.length})`,
+    });
+    return { method: "matching agent", details };
+  }
+  return {
+    condition: index == null ? undefined : conditions[index - 1],
+    method: "matching agent",
+    details,
+  };
 }
 
 async function lookupDrug(
@@ -640,8 +892,10 @@ async function lookupDrug(
     });
 
   let current = "ingredient";
-  /** Fail the current step, mark the rest skipped, and stop this drug. */
-  const fail = (summary: string, details: StepDetail[] = []) => {
+  /** Fail the current step, mark the rest skipped, and stop this drug.
+   * `message` is what the review card shows in the applet's UI language
+   * (see uiLang.ts); the trace's step summary keeps the English text. */
+  const fail = (message: Localized, details: StepDetail[] = []) => {
     update(runId, (r) => ({
       ...r,
       drugs: r.drugs.map((d, i) => {
@@ -652,7 +906,7 @@ async function lookupDrug(
         return {
           ...d,
           status: "failed",
-          error: summary,
+          error: message,
           steps: d.steps.map((s) => {
             if (s.id === current) {
               reached = true;
@@ -660,7 +914,7 @@ async function lookupDrug(
                 ...s,
                 status: "failed",
                 endedAt: Date.now(),
-                summary,
+                summary: message.en,
                 details: [...s.details, ...details],
               };
             }
@@ -695,7 +949,10 @@ async function lookupDrug(
     }
     if (hints.ingredientNames.length === 0) {
       fail(
-        `POSOS doesn't recognise "${names.join('" / "')}" as an ingredient`,
+        {
+          en: `POSOS doesn't recognise "${names.join('" / "')}" as an ingredient`,
+          fr: `POSOS ne reconnaît pas « ${names.join("» / «")} » comme ingrédient`,
+        },
         callDetails("Lookup", first),
       );
       return;
@@ -747,9 +1004,34 @@ async function lookupDrug(
     }
     const callDetailList = calls.flatMap((c, i) => callDetails(`Search round ${i + 1}`, c));
     if (ranked.length === 0) {
+      // POSOS may still have matched brand-level clinical drugs (NV… codes) —
+      // mirrors of branded drugs with no monograph (énoxaparine, insulines).
+      // get_drug_monograph rejects them, so the drug still can't be dosed, but
+      // the failure should name the real gap, not "nothing found".
+      const brandOnly = brandLevelClinicalDrugs(allResults, hints.ingredientNames);
       fail(
-        `No POSOS clinical drug found after ${calls.length} search round${calls.length === 1 ? "" : "s"} — POSOS has no monograph to dose from`,
-        [{ kind: "list", label: "Queries tried", items: [...tried] }, ...callDetailList],
+        brandOnly.length > 0
+          ? {
+              en: "POSOS lists only brand-level clinical drugs (NV… codes) for this drug — they carry no monograph, so there is nothing to dose from",
+              fr: "POSOS ne référence ce médicament qu'au niveau marque (codes NV…) — sans monographie, il n'y a aucune posologie à afficher",
+            }
+          : {
+              en: `No POSOS clinical drug found after ${calls.length} search round${calls.length === 1 ? "" : "s"} — POSOS has no monograph to dose from`,
+              fr: `Aucun médicament clinique POSOS trouvé après ${calls.length} cycle${calls.length === 1 ? "" : "s"} de recherche — POSOS n'a aucune monographie à fournir`,
+            },
+        [
+          { kind: "list", label: "Queries tried", items: [...tried] },
+          ...(brandOnly.length > 0
+            ? [
+                {
+                  kind: "list" as const,
+                  label: "Brand-level clinical drugs POSOS returned (no monograph to dose from)",
+                  items: brandOnly.slice(0, 5).map((c) => `${c.id.code} — ${c.name}`),
+                },
+              ]
+            : []),
+          ...callDetailList,
+        ],
       );
       return;
     }
@@ -877,14 +1159,26 @@ async function lookupDrug(
     if (!condition || !mono) {
       if (attempt === 0) {
         current = "monograph";
-        fail("POSOS returned no usable monograph", monoDetails);
+        fail(
+          {
+            en: "POSOS returned no usable monograph",
+            fr: "POSOS n'a renvoyé aucune monographie exploitable",
+          },
+          monoDetails,
+        );
       } else {
         current = "indication";
         const unspecified = !drug.indication || /^unspecified$/i.test(drug.indication.trim());
         fail(
           unspecified
-            ? "No indication found for this drug in the note. Choose an indication to get a dose."
-            : `No matching POSOS indication found for "${drug.indication}". Choose an indication to get a dose.`,
+            ? {
+                en: "No indication found for this drug in the note. Choose an indication to get a dose.",
+                fr: "Aucune indication trouvée pour ce médicament dans la note. Choisissez une indication pour obtenir une posologie.",
+              }
+            : {
+                en: `No matching POSOS indication found for "${drug.indication}". Choose an indication to get a dose.`,
+                fr: `Aucune indication POSOS correspondante trouvée pour « ${drug.indicationFr || drug.indication} ». Choisissez une indication pour obtenir une posologie.`,
+              },
           [
             ...matchDetails,
             {
@@ -908,12 +1202,33 @@ async function lookupDrug(
     start(current);
     const pick = pickDose({ mvCode, monograph: mono }, condition, patient);
     if (!pick.result) {
-      fail(pick.summary, pick.details);
+      fail(pick.error ?? { en: pick.summary, fr: pick.summary }, pick.details);
       return;
     }
-    done(current, pick.summary, pick.details);
-    patchDrug({ status: "done", result: pick.result });
+    // Step 6b: pending candidates and a default fallback — the ranker
+    // agent's suggestion replaces the rules' pick ("picked"); a dropped
+    // answer keeps the rules' pick but its details still land in the
+    // trace; null means the agent was never asked (the rules decided).
+    const agentRanked = await rankDose(
+      runAgent,
+      { mvCode, monograph: mono },
+      condition,
+      patient,
+      pick,
+    );
+    const outcome = agentRanked?.kind === "picked" ? agentRanked.outcome : pick;
+    done(
+      current,
+      outcome.summary,
+      agentRanked?.kind === "dropped"
+        ? [...outcome.details, ...agentRanked.details]
+        : outcome.details,
+    );
+    patchDrug({ status: "done", result: outcome.result });
   } catch (e) {
-    fail(e instanceof Error ? e.message : String(e));
+    // An unexpected error (agent, network) has no translation — the raw
+    // message is shown as-is in both UI languages.
+    const message = e instanceof Error ? e.message : String(e);
+    fail({ en: message, fr: message });
   }
 }

@@ -71,33 +71,25 @@ export const WRITEUPS: Record<string, AppletWriteup> = {
       {
         heading: "How it fits together",
         text: [
-          "Every dot-agent follows the same loop. The browser app sends the note text to a Corti agent that extracts structured data from it. The app then queries an external source for each extracted item and shows the result in the note for the clinician to confirm. The Trace view in the app lists these same steps with timings and raw responses.",
+          "Every dot-agent follows the same loop. Tool-less Corti agents read the note into structured data, together with the exact note words each item is based on; the dot-agent's own code then enriches each item from an external source, and the results come back as suggestions the clinician confirms. The Trace view in the app lists these same steps with timings and raw responses. The diagram shows the demo's dot-agent, .dosage, with its three agents.",
         ],
         snippets: [
           {
-            caption: "Dot-agents with dictation at a glance",
+            caption: "The .dosage dot-agent at a glance",
             lang: "mermaid",
             code: `flowchart LR
-    subgraph BROWSER["BROWSER"]
-        ED["<b>Dictation editor</b><br/>clinician ends the note<br/>with a dot-phrase,<br/>then reviews results"]
-    end
-    subgraph CLOUD["CORTI CLOUD"]
-        AG["<b>Corti agents</b><br/>read the note,<br/>return structured data"]
-    end
-    subgraph EXT["EXTERNAL SOURCE"]
-        DB["<b>Reference data</b><br/>e.g. POSOS drug database"]
-    end
-    ED -- "1 · Note text" --> AG
-    AG -- "2 · Extracted items<br/>+ evidence in the note" --> ED
-    ED -- "3 · Look up each item<br/>(via local server)" --> DB
-    DB -- "4 · Source records" --> ED
+    N["<b>Note text</b><br/>before the trigger"] --> X["<b>Extraction agent</b><br/>drugs, indications,<br/>patient factors"]
+    X --> P["<b>POSOS</b><br/>search drugs,<br/>fetch monographs"]
+    P --> M["<b>Matcher agent</b><br/>only when the indication<br/>match is unclear"]
+    M --> R["<b>Rules</b><br/>pick the dose"]
+    P --> R
+    R -- "only when the rules<br/>cannot decide" --> K["<b>Ranker agent</b><br/>most probable entry"]
+    K --> C["<b>Review card</b><br/>clinician picks dose"]
+    R --> C
     classDef box fill:#ffffff,stroke:#1e2a44,stroke-width:1.5px,color:#1e2a44
     classDef agent fill:#1e2a44,stroke:#1e2a44,color:#ffffff
-    class ED,DB box
-    class AG agent
-    style CLOUD fill:#eef2f8,stroke:#eef2f8,color:#4a5a78
-    style BROWSER fill:#ffffff,stroke:#ffffff,color:#4a5a78
-    style EXT fill:#eef5ea,stroke:#eef5ea,color:#4f7a3a`,
+    class N,P,R,C box
+    class X,M,K agent`,
           },
         ],
       },
@@ -112,8 +104,7 @@ export const WRITEUPS: Record<string, AppletWriteup> = {
       {
         heading: "2. Run the dot-agent",
         text: [
-          "A dot-agent is a registry entry: a trigger, the Corti helper agents it needs (created ahead of time so the first run is fast), the external services it requires, and a run function that receives the note text. Its Corti agents are tool-less and return JSON, including the exact words in the note each item is based on. What happens with that JSON, such as database calls and picking a result, is ordinary code in the run function.",
-          "Every step records its inputs, its raw response, and its timing, so the Trace view can show which agents and services worked together and what each returned.",
+          "A dot-agent is a registry entry: a trigger, the tool-less Corti agents it needs (created ahead of time so the first run is fast), the external services it requires, and a run function that receives the note text. Its agents return JSON, including the exact words in the note each item is based on. What happens with that JSON — source calls, matching, picking a result — is ordinary code in the run function, and every step records its inputs, raw response, and timing for the Trace view.",
         ],
         snippets: [
           {
@@ -123,9 +114,9 @@ export const WRITEUPS: Record<string, AppletWriteup> = {
   id: "dosage",
   trigger: ".dosage",
   title: "Guideline dosage",
-  agents: [EXTRACTION_AGENT, MATCH_AGENT], // created ahead of time
+  agents: [EXTRACTION_AGENT, MATCH_AGENT, RANK_AGENT], // created ahead of time
   requires: ["posos"],
-  run: (context, runAgent) => runDosagePipeline(context, runAgent),
+  run: (context, runAgent, lang) => runDosagePipeline(context, runAgent, lang),
 };`,
           },
         ],
@@ -133,34 +124,17 @@ export const WRITEUPS: Record<string, AppletWriteup> = {
       {
         heading: "3. Review before anything enters the note",
         text: [
-          "As soon as extraction returns, each item is highlighted in the note: dotted while its lookup runs, filled when a result is ready, wavy when none was found. The words a result is based on are underlined. Clicking a highlight opens a review card under it, where the clinician can adjust the suggestion and confirm, dismiss, edit, or remove it.",
-          "The Trace toggle shows every step, its timing, and the verbatim source responses, for audit.",
+          "As soon as extraction returns, each item is highlighted in the note: dotted while its lookup runs, filled when a result is ready, wavy when none was found. The words a result is based on are underlined. Clicking a highlight opens a review card under it, where the clinician can adjust the suggestion and confirm, dismiss, edit, or remove it. The Trace toggle lists every step, its timing, and the verbatim source responses.",
         ],
         snippets: [],
       },
       {
         heading: "Dot-agent: .dosage",
         text: [
-          "The first dot-agent adds guideline doses from the POSOS drug database (French) to the drugs in the note's plan section.",
-          "An extraction agent returns each plan drug (English and French ingredient names, the indication, any dose already written) plus the patient factors the dose depends on, only when the note states them: age, weight, CrCl, eGFR, serum creatinine, Child-Pugh, and the status of renal and hepatic impairment, dialysis, anuria, and heart failure. Each drug then runs in parallel: search_drugs finds the ingredient and a clinical drug (MV code), and get_drug_monograph fetches the monograph.",
-          "The note's indication is matched to a monograph condition by text. Only when that is inconclusive is a second tool-less matcher agent asked, and it may answer null. If the first clinical drug doesn't cover the indication, the next strength or form is tried. The dose is then picked by rules, not by an LLM: the adult starting or standard dose, or a renal, dialysis, hepatic, or weight-based dose when the note states everything the entry is for.",
+          "The demo's dot-agent adds guideline doses from the POSOS drug database (French) to the drugs in the note's plan section. It uses three tool-less agents. The extraction agent returns each plan drug — English and French ingredient names, the indication, any dose already written — plus the patient factors the dose depends on, only when the note states them. The matcher agent maps the note's indication to a monograph condition only when a text match is inconclusive, and may answer null. The ranker agent judges the most probable dosage entry only when the rules can't decide — shown amber with a \"?\", never green, and never allowed to overrule the rules.",
+          "Between the agents, plain code does the work. POSOS is queried per drug in parallel — search_drugs finds the ingredient and a clinical drug (MV code), get_drug_monograph fetches its monograph, and the next clinical drug is tried when one doesn't cover the indication — and the dose itself is picked by rules, not by an LLM: a patient-specific entry is applied only when the note states everything it is for.",
         ],
         snippets: [
-          {
-            caption: ".dosage pipeline",
-            lang: "mermaid",
-            code: `flowchart LR
-    N["Note text"] --> X["<b>Extraction agent</b><br/>drugs, indications,<br/>patient factors"]
-    X --> P["<b>POSOS</b><br/>search drug,<br/>fetch monograph"]
-    P --> M["<b>Matcher agent</b><br/>only if the indication<br/>match is unclear"]
-    M --> R["Rules pick the dose"]
-    P --> R
-    R --> C["Review card"]
-    classDef box fill:#ffffff,stroke:#1e2a44,stroke-width:1.5px,color:#1e2a44
-    classDef agent fill:#1e2a44,stroke:#1e2a44,color:#ffffff
-    class N,P,R,C box
-    class X,M agent`,
-          },
           {
             caption: "Browser-side POSOS call",
             lang: "typescript",
@@ -176,7 +150,7 @@ const { data } = await res.json(); // raw POSOS tool output`,
       {
         heading: "Credentials stay on the server",
         text: [
-          "External sources are called through the sandbox's local server, never from the browser directly. For POSOS, credentials come from POSOS_* variables in .env, or from the POSOS section of the home page Authentication card. The server verifies UI-entered credentials by fetching a token, then keeps them in memory for that browser session only (the same corti_sid cookie that scopes Corti credentials). All five values — client ID, secret, token URL, MCP URL, and scope — come from the user's own POSOS API client, and only the read-only tools the pipeline uses are allowed through /api/posos/tools/:name.",
+          "External sources are called through the sandbox's local server, never from the browser directly. POSOS credentials — client ID, secret, token URL, MCP URL, and scope, all from your own POSOS API client — come from POSOS_* variables in .env or from the POSOS section of the home page Authentication card. The server verifies UI-entered credentials by fetching a token and keeps them per browser session (the same corti_sid cookie that scopes Corti credentials), and only the read-only tools the dot-agent uses are allowed through /api/posos/tools/:name.",
         ],
         snippets: [],
       },
@@ -191,8 +165,8 @@ const { data } = await res.json(); // raw POSOS tool output`,
     considerations: [
       "Dot-agents are decision support. Keep the clinician confirmation step in any production integration.",
       "Agent calls need a full-scope Corti token, which the sandbox's REST proxy provides. Streaming-scoped tokens cannot call agents.",
-      ".dosage: POSOS is a French drug database, so monographs and conditions are in French. The extraction agent also returns French ingredient and indication names, and the dose reflects French labeling.",
-      ".dosage: a POSOS entry for one or more patient groups is applied only when the note states all of them (an entry for anuria and dialysis needs both). Renal entries need a stated CrCl, eGFR, or creatinine inside their range, compared in the same unit; hepatic entries graded mild/moderate/severe need a stated matching severity. Entries listing several criterion types (e.g. apixaban: ≥ 80 years, ≤ 60 kg, creatinine ≥ 133 µmol/L) are applied only when every criterion is stated and met. Elderly doses without POSOS criteria and doses for other conditions are only flagged, never applied. Nothing is calculated or converted. Flags are amber when the note states the factor, grey when it doesn't say, hidden when the note rules it out.",
+      ".dosage: POSOS is a French drug database, so monographs, conditions, and doses are in French; the extraction agent also returns French ingredient and indication names, and the dose reflects French labeling.",
+      ".dosage: a patient-specific POSOS entry is applied only when the note states all of its criteria, compared in the same unit — never calculated or converted. Elderly doses without POSOS criteria and doses for other conditions are only flagged, never applied.",
       ".dosage: suggested doses are not prescriptions. Pregnancy and interactions are not considered.",
     ],
   },

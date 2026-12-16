@@ -105,8 +105,8 @@ type BadgeTone = "neutral" | "warning" | "success" | "error" | "info";
 
 const badgeToneClasses: Record<BadgeTone, string> = {
   neutral: "bg-muted text-muted-foreground border-border",
-  warning: "bg-background text-foreground/80 border-border [&_svg]:text-warning",
-  success: "bg-background text-foreground/80 border-border [&_svg]:text-success",
+  warning: "bg-variant-warning-bg text-variant-warning-text border-variant-warning-border",
+  success: "bg-variant-success-bg text-variant-success-text border-variant-success-border",
   error: "bg-variant-error-bg text-variant-error-text border-variant-error-border",
   info: "bg-background text-foreground/80 border-border [&_svg]:text-info",
 };

@@ -9,7 +9,7 @@
  */
 import type { LucideIcon } from "lucide-react";
 import { Pill } from "lucide-react";
-import { EXTRACTION_AGENT, MATCH_AGENT } from "./dosageAgents";
+import { EXTRACTION_AGENT, MATCH_AGENT, RANK_AGENT } from "./dosageAgents";
 import { runDosagePipeline } from "./dosagePipeline";
 import type { DotPhrase } from "./dotPhrases";
 import type { AgentRunner, HelperAgentSpec } from "./helperAgents";
@@ -42,7 +42,7 @@ export const DOSAGE_AGENT: DotAgent = {
   title: "Guideline dosage",
   description: "Add POSOS guideline dosages to the drugs in the plan section",
   icon: Pill,
-  agents: [EXTRACTION_AGENT, MATCH_AGENT],
+  agents: [EXTRACTION_AGENT, MATCH_AGENT, RANK_AGENT],
   requires: ["posos"],
   async run(context, runAgent, lang = "en") {
     const s = strings(lang);

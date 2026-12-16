@@ -207,6 +207,14 @@ export interface DoseSelection {
   intervals?: string[];
   /** Separate POSOS doses that weren't applied: for the clinician to check. */
   check: DoseCheck[];
+  /** Set when the ranker agent (dosageAgents.ts) judged this entry the most
+   *  probable one — the deterministic rules couldn't decide (a pending
+   *  candidate, no entry the note applies, see rankDose in
+   *  dosagePipeline.ts). The dropdown shows it amber-filled with a "?"
+   *  instead of green. `reason` is the agent's one-sentence rationale
+   *  (English, like the trace), `missingFact` the single fact that would
+   *  most change the answer. A clinician's own pick never carries it. */
+  agentPick?: { reason: string; missingFact?: string };
 }
 
 /** A monograph fetched during a drug's lookup, kept so the clinician can
@@ -223,7 +231,14 @@ export interface DrugRun {
   status: StepStatus;
   steps: PipelineStep[];
   result?: DoseSelection;
-  error?: string;
+  /** Why the drug has no dose, shown in the review card's Dose line, per
+   * UI language — e.g. en "No indication found for this drug in the note.
+   * Choose an indication to get a dose." / fr "Aucune indication trouvée
+   * pour ce médicament dans la note. Choisissez une indication pour
+   * obtenir une posologie." Computed when the pipeline fails so the
+   * language can be switched afterwards; the trace's step summaries keep
+   * the English text (the `en` side). */
+  error?: Localized;
   /** Every monograph fetched for this drug, in the order they were tried. */
   monographs?: FetchedMonograph[];
   /** Set when the clinician picked the indication instead of the matcher. */

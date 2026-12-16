@@ -1,10 +1,13 @@
 /**
- * The two tool-less helper agents behind `.dosage`.
+ * The tool-less helper agents behind `.dosage`.
  *
- * Only these two steps use an LLM: reading the note (extraction) and, when a
- * plain text match is inconclusive, mapping the note's indication to one of
- * the POSOS monograph's conditions (matching). POSOS lookups and the dose
- * choice are deterministic (see dosagePipeline.ts and pososLookup.ts).
+ * Only these steps use an LLM: reading the note (extraction), mapping the
+ * note's indication to one of the POSOS monograph's conditions when a text
+ * match is inconclusive (matching), and judging the most probable dose
+ * where the deterministic rules can't decide (ranking). POSOS lookups and
+ * what the rules can decide are deterministic (see dosagePipeline.ts,
+ * pososLookup.ts and patientAdjustments.ts) — the ranker never overrides
+ * them, it only fills the gap they leave open.
  */
 import type { HelperAgentSpec } from "./helperAgents";
 
@@ -62,4 +65,20 @@ The purpose must match too: a diagnostic or test use (e.g. "évaluation de la r�
 
 Respond with ONLY this JSON, no other text:
 {"index": <number from the list, or null>, "reason": "<one short sentence>"}`,
+};
+
+export const RANK_AGENT: HelperAgentSpec = {
+  name: "Dot-agents dosage ranker",
+  description:
+    "Judges the most probable POSOS dosage entry for one patient when the deterministic rules can't decide. No tools.",
+  systemPrompt: `You pick the most probable dosage entry for one patient from a numbered list of entries taken from a French drug monograph (POSOS). The deterministic rules could not decide: some entries' patient criteria are only partly known from the note. You receive the patient factors the note states and, for every entry, the dose as POSOS words it plus the rules' verdict — which of its criteria the patient meets, which are unknown, and which the note contradicts.
+
+Judge probability the way a careful clinician would, only from what is stated:
+- Never pick an entry marked RULED OUT: a fact the note states contradicts it.
+- Evidence pointing toward an entry makes it more probable even when some of its criteria are unknown: an 85-year-old weighing 55 kg is more likely than not under a "≥ 80 years and ≤ 60 kg" reduced dose; stated renal impairment with the creatinine unknown points toward the renal dose over the standard one.
+- Missing facts cut both ways: when the note gives no evidence for any patient-specific entry, the standard entry stays the most probable.
+- Never invent patient values, never calculate anything, and never overrule a RULED OUT verdict.
+
+Respond with ONLY this JSON, no other text:
+{"index": <number from the list>, "reason": "<one short sentence>", "missingFact": "<one short sentence naming the single fact that, once known, would most likely change which entry applies, or ''>"}`,
 };

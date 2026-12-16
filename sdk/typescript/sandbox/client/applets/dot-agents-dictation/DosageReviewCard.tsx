@@ -5,14 +5,28 @@
  * sent for extraction, each POSOS step with timings and raw responses) is
  * behind the "Trace" toggle. Nothing is written to the note until Confirm.
  */
-import { AlertTriangle, Check, ChevronRight, Loader2, Pencil } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Loader2,
+  Pencil,
+} from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "../../components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../components/ui/tooltip";
 import { cn } from "../_shared/utils";
-import { Badge, Button, Eyebrow } from "../speech-flex/kit";
+import { Badge, Button } from "../speech-flex/kit";
 import { StatusIcon, StepRow, useNow } from "./PipelineSteps";
-import { formatEntryCriteria, groupLabel } from "./patientAdjustments";
+import {
+  appliedToPatient,
+  type DoseRowFit,
+  doseRowFit,
+  formatEntryCriteria,
+  groupLabel,
+} from "./patientAdjustments";
 import {
   doseRange,
   entryConditions,
@@ -93,17 +107,13 @@ function RangeAmountInput({
         />
         <span className="text-[11px] text-muted-foreground">{unit}</span>
       </div>
-      {empty ? (
-        <p className={cn("mt-0.5 text-[11px] text-muted-foreground", WRAP)}>{s.enterDose}</p>
-      ) : (
-        !valid && (
-          <p className={cn("mt-0.5 text-[11px] text-variant-warning-text", WRAP)}>
-            {s.doseMustBe
-              .replace("{low}", String(low))
-              .replace("{high}", String(high))
-              .replace("{unit}", unit)}
-          </p>
-        )
+      {!valid && !empty && (
+        <p className={cn("mt-0.5 text-[11px] text-variant-warning-text", WRAP)}>
+          {s.doseMustBe
+            .replace("{low}", String(low))
+            .replace("{high}", String(high))
+            .replace("{unit}", unit)}
+        </p>
       )}
     </div>
   );
@@ -157,40 +167,67 @@ function doseRowText(d: PososDosage, patient: PatientContext | undefined, lang: 
 /**
  * One POSOS dosage entry as a table row: every bounded field in its own
  * column, and POSOS's own free text (instructions, comment) as a wrapping
- * second line spanning the full row. Ceiling doses ("Maximale") show
- * their nature in the warning tone: a limit to check, not a regimen to
- * prescribe.
+ * second line spanning the full row.
  */
 function DoseTableRow({
   d,
   patient,
   lang,
+  fit,
+  agent,
 }: {
   d: PososDosage;
   patient?: PatientContext;
   lang: UiLang;
+  /** How the row relates to the note (doseRowFit): a ruled-out row's
+   * tooltip says why the note contradicts it. Pending rows are plain —
+   * the "?" and the tooltip belong to the agent's pick alone. */
+  fit?: DoseRowFit;
+  /** The ranker agent's suggestion for this row (result.agentPick): the
+   * row fills amber with a "?", and the tooltip carries the
+   * agent's reasoning and the fact that would change the answer. */
+  agent?: { reason: string; missingFact?: string };
 }) {
   const [doseText, route, nature, patientCol, conditions] = doseRowCells(d, patient, lang);
   const notes = entryNotes(d);
+  const s = strings(lang);
+  const ruledOut = fit?.tone === "ruledOut";
+  const why = [
+    ruledOut ? `${s.rowRuledOut}: ${fit?.conflicts.map((c) => c[lang]).join(" · ")}` : "",
+    agent
+      ? `${s.agentPick}: ${agent.reason}${agent.missingFact ? ` · ${s.agentMissing}: ${agent.missingFact}` : ""}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <div className={cn(DOSE_TABLE, "w-full text-left text-[11px]")}>
+    <div
+      title={why || undefined}
+      className={cn(DOSE_TABLE, "relative w-full text-left text-[11px]")}
+    >
+      {/* The "?" of the ranker agent's pick hangs in the row's own left
+           padding (SelectItem's pl-8 — where the selected-entry checkmark
+           lives), so it never shifts the dose columns: rows without the
+           mark keep their text on the same vertical line. The mark and
+           the checkmark never meet — choosing a dosage drops agentPick
+           (doseOutcome without the agent argument, chooseDosage). */}
+      {agent && (
+        <CircleHelp
+          className="absolute -left-6 top-1/2 h-3 w-3 -translate-y-1/2 shrink-0"
+          aria-hidden
+        />
+      )}
       {/* POSOS's own wording: dose, timing, duration, administration times. */}
       <span className="min-w-0 break-words">{doseText}</span>
       {/* Short route label ("IM") keeps the column narrow; POSOS's full
           pathway is in the trigger line and the trace. */}
       <span className="min-w-0 break-words">{route}</span>
-      <span
-        className={cn(
-          "min-w-0 break-words",
-          d.nature === "Maximale" && "text-variant-warning-text",
-        )}
-      >
-        {nature}
-      </span>
+      <span className="min-w-0 break-words">{nature}</span>
       {/* Age groups with the indication's gender (clomifène: "Adulte · Femme"). */}
       <span className="min-w-0 break-words">{patientCol}</span>
       {/* One column for everything that qualifies the dose — same five
-          cells as the closed trigger's line (doseRowCells above). */}
+           dose cells as the closed trigger's line (doseRowCells above);
+           the "?" of the agent's pick lives in its own leading column. */}
       <span className="min-w-0 break-words">{conditions}</span>
       {notes && (
         <span className="col-span-5 break-words text-[10px] leading-relaxed text-muted-foreground">
@@ -302,23 +339,50 @@ export function DosageReviewCard({
   const { drug, result, status } = drugRun;
   const busy = status === "running" || status === "pending";
   const confirmed = review === "confirmed";
+  // The pipeline's auto-pick only *suggests*: until the clinician clicks a
+  // line in the dosage dropdown, nothing is chosen — the dose field shows a
+  // placeholder, the Final line stays empty, and Confirm is off. The
+  // suggested entry is the green-filled row in the dropdown.
+  const chosen = confirmed || !!drugRun.doseChosenByClinician;
   const currentStep = drugRun.steps.find((s) => s.status === "running");
   const canPick = !busy && !confirmed && conditions.length > 0;
   // A dropdown even when POSOS has just one entry for the indication —
   // same control everywhere; the clinician sees it's POSOS's option, not text.
   const canPickDose = !busy && !confirmed && !!result && dosages.length > 0;
-  const range = result && !busy && !confirmed && doseRange(result.entry);
+  const range = result && !busy && !confirmed && chosen && doseRange(result.entry);
   // Dropdown order: plain entries first (adult → senior → pediatric bands),
   // then patient-specific ones, by nature within each group; POSOS's
   // ceiling doses ("Maximale") sort after the regimens, for the clinician
   // to check — the automatic pick never chooses them.
   const options = sortDoseOptions(dosages);
+  // Each row's fit to the note (doseRowFit in patientAdjustments.ts).
+  // Pending rows: the note points toward them (apixaban: age 85 of ≥ 80 y /
+  // ≤ 60 kg / creatinine ≥ 133 µmol/L; amoxicilline: renal impairment
+  // stated, POSOS's eGFR band not) but doesn't complete them. A pending row
+  // withdraws the green from the DEFAULT pick (pickApplied below keeps an
+  // applied pick green), and pending rows are plain: the only on-row mark
+  // left is the amber fill of the ranker agent's pick (agentEntry below).
+  // Rows the note contradicts (70 kg for "Poids ≤ 40 kg", 58 years for
+  // "Enfant") are never marked either.
+  const rowFits = options.map((d) => doseRowFit(d, run.patient));
+  const anyPending = rowFits.some((f) => f.tone === "pending");
+  // A pick the note fully applies (appliedToPatient: the hemodialysis dose
+  // for a dialysed patient whose weight fits its band) keeps its green
+  // even while another row pends — a pending row the rules never chose
+  // doesn't undermine the entry the note completes. Only the DEFAULT pick
+  // is withdrawn by a pending row (the apixaban case).
+  const pickApplied = result ? appliedToPatient(result.entry, run.patient) : false;
+  // The ranker agent's suggestion (result.agentPick, rankDose in
+  // dosagePipeline.ts): the rules couldn't decide, so this is a probability
+  // judgment, not a rule's conclusion. The row fills amber with a "?" —
+  // never green — and its tooltip carries the agent's reasoning plus the
+  // fact that would change the answer.
+  const agentEntry = result?.agentPick ? result.entry : undefined;
 
   return (
     <div className="space-y-2.5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <Eyebrow>{s.pososDosage}</Eyebrow>
           {result ? (
             <p className="max-w-[30rem] truncate text-[13px] font-medium text-foreground">
               {result.designation}{" "}
@@ -342,29 +406,32 @@ export function DosageReviewCard({
       <dl className="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1.5">
         <SummaryLine label={s.indication}>
           {canPick ? (
-            <select
-              value={result?.condition ?? ""}
-              onChange={(e) => onChooseIndication(e.target.value)}
-              aria-label={s.indicationAria}
-              className={cn(
-                // Capped absolutely: percentage caps don't limit the card's
-                // own width while it sizes to its content, and one POSOS
-                // condition string runs 300+ characters.
-                "max-w-[24rem] rounded-[5px] border bg-background px-1.5 py-1 text-xs text-foreground outline-none focus:border-foreground/40",
-                result ? "border-border" : "border-variant-warning-border",
-              )}
-            >
-              {!result && (
-                <option value="" disabled>
-                  {s.chooseIndication}
-                </option>
-              )}
-              {conditions.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            <div className="relative w-full max-w-[32rem]">
+              <select
+                value={result?.condition ?? ""}
+                onChange={(e) => onChooseIndication(e.target.value)}
+                aria-label={s.indicationAria}
+                className={cn(
+                  // Capped absolutely: percentage caps don't limit the card's
+                  // own width while it sizes to its content, and one POSOS
+                  // condition string runs 300+ characters.
+                  "w-full appearance-none truncate rounded-[5px] border bg-background py-1 pl-1.5 pr-6 text-xs text-foreground outline-none focus:border-foreground/40",
+                  result ? "border-border" : "border-variant-warning-border",
+                )}
+              >
+                {!result && (
+                  <option value="" disabled>
+                    {s.chooseIndication}
+                  </option>
+                )}
+                {conditions.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-4 w-4 -translate-y-1/2 opacity-50" />
+            </div>
           ) : (
             // POSOS conditions are French either way; the note's own
             // indication is the French term when POSOS's database has one.
@@ -378,7 +445,10 @@ export function DosageReviewCard({
             <>
               {canPickDose ? (
                 <Select
-                  value={String(options.indexOf(result.entry))}
+                  // undefined (nothing chosen yet) = no selection: the
+                  // trigger shows the placeholder, no row carries the
+                  // checkmark. Clicking any row chooses it.
+                  value={chosen ? String(options.indexOf(result.entry)) : undefined}
                   onValueChange={(v) => onChooseDosage(options[Number(v)])}
                   onOpenChange={(open) => {
                     if (open) {
@@ -399,8 +469,8 @@ export function DosageReviewCard({
                     aria-label={s.dosageAria}
                     className="h-auto w-full max-w-[32rem] rounded-[5px] border-border bg-background px-1.5 py-1 text-xs focus:ring-0 focus:ring-offset-0"
                   >
-                    <span className="min-w-0 truncate">
-                      {doseRowText(result.entry, run.patient, lang)}
+                    <span className={cn("min-w-0 truncate", !chosen && "text-muted-foreground")}>
+                      {chosen ? doseRowText(result.entry, run.patient, lang) : s.chooseDose}
                     </span>
                   </SelectTrigger>
                   {/* Content sizes to its rows (w-max): one option gives a
@@ -464,9 +534,32 @@ export function DosageReviewCard({
                         // absolutely positioned, so it doesn't join), and
                         // the cells inside line up under the same columns
                         // as every other row.
-                        className="col-span-5 grid grid-cols-subgrid items-baseline py-1 text-xs [&>span]:col-span-5 [&>span]:grid [&>span]:grid-cols-subgrid"
+                        // The suggested entry — the one that would be
+                        // inserted at the moment — fills the row green,
+                        // also while highlighted; but only when it is the
+                        // rules' own pick AND either the note fully applies
+                        // it (pickApplied, see appliedToPatient) or no
+                        // entry is pending (see pendingAdjustment). A
+                        // ranker agent's pick (result.agentPick) is a
+                        // probability judgment and fills amber instead —
+                        // never green. Pending rows are plain.
+                        className={cn(
+                          "col-span-5 grid grid-cols-subgrid items-baseline py-1 text-xs [&>span]:col-span-5 [&>span]:grid [&>span]:grid-cols-subgrid",
+                          !result.agentPick &&
+                            d === result.entry &&
+                            (pickApplied || !anyPending) &&
+                            "bg-variant-success-bg text-variant-success-text focus:bg-variant-success-bg",
+                          d === agentEntry &&
+                            "bg-variant-warning-bg text-variant-warning-text focus:bg-variant-warning-bg",
+                        )}
                       >
-                        <DoseTableRow d={d} patient={run.patient} lang={lang} />
+                        <DoseTableRow
+                          d={d}
+                          patient={run.patient}
+                          lang={lang}
+                          fit={rowFits[i]}
+                          agent={d === agentEntry ? result.agentPick : undefined}
+                        />
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -506,7 +599,9 @@ export function DosageReviewCard({
               className={cn("flex items-start gap-1 text-[11px] text-variant-warning-text", WRAP)}
             >
               <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-              {drugRun.error ?? s.noDoseFound}
+              {/* The pipeline's failure message is pre-localized (en/fr);
+                  only a missing one falls back to the chrome's string. */}
+              {drugRun.error?.[lang] ?? s.noDoseFound}
             </span>
           )}
         </SummaryLine>
@@ -522,7 +617,10 @@ export function DosageReviewCard({
         ) : null}
         {result?.adjustedFor && (
           <SummaryLine label={s.adjusted}>
-            <Badge>{result.adjustedFor[lang]}</Badge>
+            <Badge tone="success">
+              <Check className="h-3 w-3" />
+              {result.adjustedFor[lang]}
+            </Badge>
           </SummaryLine>
         )}
         {result?.check.length > 0 && (
@@ -533,12 +631,15 @@ export function DosageReviewCard({
                   <TooltipTrigger asChild>
                     <span>
                       {c.level === "warn" ? (
-                        <Badge tone="warning">
+                        <Badge tone="error">
                           <AlertTriangle className="h-3 w-3" />
                           {groupLabel(c.group, lang)}
                         </Badge>
                       ) : (
-                        <Badge>{groupLabel(c.group, lang)}</Badge>
+                        <Badge tone="warning">
+                          <CircleHelp className="h-3 w-3" />
+                          {groupLabel(c.group, lang)}
+                        </Badge>
                       )}
                     </span>
                   </TooltipTrigger>
@@ -552,7 +653,14 @@ export function DosageReviewCard({
         )}
         {result && (
           <SummaryLine label={s.final}>
-            <span className="font-mono font-medium text-success">{result.dosage[lang]}</span>
+            {/* The line stays, but its content appears only once the
+                clinician has chosen a dosage in the dropdown — and, for a
+                ranged entry, typed an exact dose (a plain entry always has
+                one). Plain text, like the other lines: the dose is written
+                into the note the same way it reads here. */}
+            {chosen && (result.amount != null || doseRange(result.entry) == null) && (
+              <span>{result.dosage[lang]}</span>
+            )}
           </SummaryLine>
         )}
       </dl>
@@ -569,7 +677,12 @@ export function DosageReviewCard({
           </>
         ) : (
           <>
-            <Button type="button" size="sm" onClick={onConfirm} disabled={!result || amountInvalid}>
+            <Button
+              type="button"
+              size="sm"
+              onClick={onConfirm}
+              disabled={!result || !chosen || amountInvalid}
+            >
               <Check className="h-3 w-3" /> {s.confirm}
             </Button>
             <Button

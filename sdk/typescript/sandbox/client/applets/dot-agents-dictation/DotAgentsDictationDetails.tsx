@@ -16,7 +16,7 @@ const GENERAL: Note[] = [
   {
     label: "Corti agents",
     detail:
-      "Each dot-agent brings its own tool-less Corti agents. They read the note and return JSON: the items to act on and the exact words in the note each is based on, which are underlined. Agents are created ahead of time so the first trigger is fast.",
+      "Each dot-agent brings its own tool-less Corti agents — .dosage uses three: extraction, indication matching, and dose ranking. They read the note and return JSON: the items to act on and the exact words in the note each is based on, which are underlined. Agents are created ahead of time so the first trigger is fast.",
   },
   {
     label: "External sources",
@@ -59,12 +59,7 @@ const DOSAGE: Note[] = [
   {
     label: "Dose selection",
     detail:
-      "By rules, not by an LLM: the adult starting or standard dose, or a patient-specific dose when the note states everything it is for (a CrCl, eGFR, or creatinine in a renal range; dialysis; anuria; heart failure; hepatic impairment with a matching severity; a weight band). Elderly doses, doses for other conditions, and entries combining several criteria are only flagged, never applied. The review card lets the clinician change the indication, the dosage entry, or the exact amount within a range.",
-  },
-  {
-    label: "POSOS credentials",
-    detail:
-      "Client ID, secret, and optionally token URL, MCP URL, and scope come from POSOS_* variables in .env or the POSOS section of the home page Authentication card. The secret and tokens stay on the local server.",
+      'By rules, not by an LLM: the adult starting or standard dose, or a patient-specific dose when the note states everything it is for (a CrCl, eGFR, or creatinine in a renal range; dialysis; anuria; heart failure; hepatic impairment with a matching severity; a weight band). When the note only partly states what an entry needs, the rules withdraw their suggestion and the ranker agent judges the most probable entry instead — shown amber with a "?", never green, and never allowed to overrule the rules. The review card lets the clinician change the indication, the dosage entry, or the exact amount within a range.',
   },
 ];
 

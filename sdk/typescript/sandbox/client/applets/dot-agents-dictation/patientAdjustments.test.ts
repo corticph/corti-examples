@@ -3,15 +3,18 @@ import {
   adjustmentGroup,
   allCriteriaMet,
   applicableDosages,
+  appliedToPatient,
   criteriaFit,
   criteriaPenalty,
   describeAdjustment,
+  doseRowFit,
   formatEntryCriteria,
   groupsOf,
   hepaticSeverities,
   intervalConstraints,
   NO_PATIENT_FACTORS,
   otherConditions,
+  pendingAdjustment,
   toHepaticSeverity,
   toPatientContext,
 } from "./patientAdjustments";
@@ -411,6 +414,46 @@ describe("dose selection", () => {
     expect(pick(with_({ hepatic: "present" }))).toBe(STANDARD);
   });
 
+  it("applies a dialysis entry's own renal label, no kidney value needed", () => {
+    // Amoxicilline, the dialysed pneumonie case: the hemodialysis entry
+    // carries "Insuffisance rénale" alongside "hémodialyse" and a ≥ 40 kg
+    // weight band — dialysis IS the renal failure, and the note states
+    // the weight, so the rules apply it outright (green, no ranker).
+    const AMOX_DIALYSIS: PososDosage = {
+      nature: "Standard",
+      adjustmentType: "Insuffisance rénale",
+      conditions: ["hémodialyse"],
+      patient: {
+        ageGroups: ["Enfant", "Adulte"],
+        continuousCriteria: [crit("Poids", 40, null, "kg")],
+      },
+      dose: mg(500),
+      timing: daily,
+    };
+    // POSOS also lists a paediatric-only hemodialysis regimen.
+    const AMOX_CHILD: PososDosage = {
+      ...AMOX_DIALYSIS,
+      dose: mg(250),
+      patient: { ageGroups: ["Enfant"], continuousCriteria: [crit("Poids", 40, null, "kg")] },
+    };
+    const AMOX_DEFAULT: PososDosage = {
+      nature: "Standard",
+      patient: { ageGroups: ["Enfant", "Adulte"] },
+      dose: mg(1000),
+      timing: daily,
+    };
+    const AMOX = [AMOX_DIALYSIS, AMOX_CHILD, AMOX_DEFAULT];
+    const dialysed = with_({ age: 58, weight: 70, dialysis: "present" });
+    expect(pick(dialysed, AMOX)).toBe(AMOX_DIALYSIS);
+    expect(appliedToPatient(AMOX_DIALYSIS, dialysed)).toBe(true);
+    // The paediatric-only entry never applies to an adult.
+    expect(appliedToPatient(AMOX_CHILD, dialysed)).toBe(false);
+    // Weight unknown: the entry's band is missing — back to the default.
+    expect(pick(with_({ age: 58, dialysis: "present" }), AMOX)).toBe(AMOX_DEFAULT);
+    // No dialysis stated: the entry isn't for this patient.
+    expect(pick(with_({ age: 58, weight: 70 }), AMOX)).toBe(AMOX_DEFAULT);
+  });
+
   it("applies apixaban's combined-criteria dose only when every criterion is stated", () => {
     const allMet = with_({ age: 85, weight: 55, creatinine: { value: 150, unit: "µmol/L" } });
     // All three of POSOS's criteria stated and met → the reduced dose applies,
@@ -463,6 +506,20 @@ describe("checks", () => {
     expect(checks(with_({ crcl: { value: 80, unit: "mL/min" } }))).not.toContain("renal:quiet");
   });
 
+  it("warns for the renal dose when dialysis or anuria is stated", () => {
+    // Dialysis IS renal failure (renalStated): the badge is red and says so,
+    // not amber "not in the note" — the dialysed amoxicilline case.
+    expect(checks(with_({ dialysis: "present" }))).toEqual([
+      "elderly:quiet",
+      "renal:warn",
+      "hepatic:quiet",
+      "dialysis:warn",
+    ]);
+    expect(checks(with_({ anuria: "present" })).find((c) => c.startsWith("renal:"))).toBe(
+      "renal:warn",
+    );
+  });
+
   it("warns that eGFR isn't CrCl", () => {
     const check = describeAdjustment(
       RAMIPRIL,
@@ -508,6 +565,28 @@ describe("checks", () => {
     );
   });
 
+  it("warns for a separate elderly dose whenever the note states an age", () => {
+    // RAMIPRIL's "Sujet âgé" entry states no age threshold of its own; the
+    // stated age is for the clinician to judge — amber, with the age in the hint.
+    expect(checks(with_({ age: 78 }))).toEqual([
+      "elderly:warn",
+      "renal:quiet",
+      "hepatic:quiet",
+      "dialysis:quiet",
+    ]);
+    const hint = describeAdjustment(RAMIPRIL, STANDARD, with_({ age: 78 })).check[0].hint;
+    expect(hint.en).toBe("Separate POSOS elderly dose · age 78");
+    expect(hint.fr).toBe("Posologie POSOS distincte pour sujet âgé · âge 78");
+    // Criteria of their own keep deciding: stated but not all met → warn,
+    // all stated and failed → hidden, nothing stated → quiet.
+    expect(checks(with_({ age: 70 }), APIXABAN)).toEqual(["elderly:warn"]);
+    expect(checks(with_({ age: 70, weight: 80 }), APIXABAN)).toEqual(["elderly:warn"]);
+    expect(
+      checks(with_({ age: 70, weight: 80, creatinine: { value: 90, unit: "µmol/L" } }), APIXABAN),
+    ).toEqual([]);
+    expect(checks(NO_PATIENT_FACTORS, APIXABAN)).toEqual(["elderly:quiet"]);
+  });
+
   it("flags a weight band the chosen dose assumes when the weight isn't stated", () => {
     expect(describeAdjustment(PARACETAMOL, PARA_50, NO_PATIENT_FACTORS).check).toEqual([
       {
@@ -526,6 +605,192 @@ describe("checks", () => {
     expect(adjustmentGroup(ELDERLY)).toBe("elderly");
     expect(adjustmentGroup(APIX_REDUCED)).toBe("elderly");
     expect(adjustmentGroup(HEPATIC_CEILING)).toBe("hepatic");
+  });
+});
+
+describe("pendingAdjustment", () => {
+  // The anurie + dialyse entry of the ramipril-like fixtures needs both groups.
+  const ANURIA_DIALYSIS: PososDosage = {
+    nature: "Initiale",
+    conditions: ["anurie", "dialyse"],
+    dose: mg(1.25),
+    timing: daily,
+  };
+
+  it("marks a multi-criteria entry the note points toward but doesn't complete", () => {
+    // Apixaban: ≥ 80 years stated and met, weight and creatinine unknown.
+    expect(pendingAdjustment(APIX_REDUCED, with_({ age: 85 }))).toBe(true);
+    expect(pendingAdjustment(APIX_REDUCED, with_({ age: 85, weight: 55 }))).toBe(true);
+    // A single weight criterion met, age and creatinine unknown.
+    expect(pendingAdjustment(APIX_REDUCED, with_({ weight: 55 }))).toBe(true);
+  });
+
+  it("is quiet when the entry is ruled out, fully met, or wholly unknown", () => {
+    // Age 70 fails the ≥ 80-year criterion: the entry can never apply.
+    expect(pendingAdjustment(APIX_REDUCED, with_({ age: 70 }))).toBe(false);
+    expect(
+      pendingAdjustment(
+        APIX_REDUCED,
+        with_({ age: 85, weight: 55, creatinine: { value: 150, unit: "µmol/L" } }),
+      ),
+    ).toBe(false);
+    expect(pendingAdjustment(APIX_REDUCED, NO_PATIENT_FACTORS)).toBe(false);
+  });
+
+  it("marks a multi-group entry whose groups the note states only partly", () => {
+    expect(pendingAdjustment(ANURIA_DIALYSIS, with_({ dialysis: "present" }))).toBe(true);
+    expect(pendingAdjustment(ANURIA_DIALYSIS, with_({ anuria: "present" }))).toBe(true);
+    // Both stated → applies; one ruled out → can never apply; nothing → default.
+    expect(
+      pendingAdjustment(ANURIA_DIALYSIS, with_({ dialysis: "present", anuria: "present" })),
+    ).toBe(false);
+    expect(
+      pendingAdjustment(ANURIA_DIALYSIS, with_({ dialysis: "present", anuria: "absent" })),
+    ).toBe(false);
+    expect(pendingAdjustment(ANURIA_DIALYSIS, NO_PATIENT_FACTORS)).toBe(false);
+  });
+});
+
+describe("appliedToPatient", () => {
+  // The anurie + dialyse entry of the ramipril-like fixtures needs both groups.
+  const ANURIA_DIALYSIS: PososDosage = {
+    nature: "Initiale",
+    conditions: ["anurie", "dialyse"],
+    dose: mg(1.25),
+    timing: daily,
+  };
+
+  it("is true when the note completes every criterion of the entry", () => {
+    expect(
+      appliedToPatient(
+        APIX_REDUCED,
+        with_({ age: 85, weight: 55, creatinine: { value: 150, unit: "µmol/L" } }),
+      ),
+    ).toBe(true);
+    // Paracetamol's ≥ 50 kg band with the weight stated.
+    expect(appliedToPatient(PARA_50, with_({ weight: 62 }))).toBe(true);
+  });
+
+  it("is true when the note states the entry's patient groups", () => {
+    expect(
+      appliedToPatient(ANURIA_DIALYSIS, with_({ dialysis: "present", anuria: "present" })),
+    ).toBe(true);
+    expect(appliedToPatient(DIALYSIS, with_({ dialysis: "present" }))).toBe(true);
+  });
+
+  it("is false while criteria or groups are incomplete, failed, or unstated", () => {
+    // Apixaban: only the age of the three criteria is known.
+    expect(appliedToPatient(APIX_REDUCED, with_({ age: 85 }))).toBe(false);
+    // Anuria unknown, and a stated failure can never apply.
+    expect(appliedToPatient(ANURIA_DIALYSIS, with_({ dialysis: "present" }))).toBe(false);
+    expect(
+      appliedToPatient(ANURIA_DIALYSIS, with_({ dialysis: "present", anuria: "absent" })),
+    ).toBe(false);
+    // A plain default entry has nothing the note could complete.
+    expect(appliedToPatient(APIX_STANDARD, NO_PATIENT_FACTORS)).toBe(false);
+    expect(appliedToPatient(APIX_STANDARD, with_({ age: 85 }))).toBe(false);
+  });
+});
+
+describe("doseRowFit", () => {
+  // Amoxicilline, pneumonia, the rows of the dropdown: a 58-year-old, 70 kg,
+  // severe CKD, CrCl 20 mL/min, no dialysis mentioned.
+  const patient = with_({
+    age: 58,
+    weight: 70,
+    renal: "present",
+    crcl: { value: 20, unit: "mL/min" },
+  });
+  const egfr = (min: number | null, max: number | null) =>
+    crit("Débit de filtration glomérulaire", min, max, "mL/min/1.73m2");
+  const row = (
+    ageGroups: string[],
+    conditions: string[],
+    criteria: ReturnType<typeof crit>[],
+    nature = "Maximale",
+  ): PososDosage => ({
+    nature,
+    adjustmentType: conditions.length ? "Insuffisance rénale" : undefined,
+    conditions,
+    dose: mg(500),
+    timing: daily,
+    patient: { ageGroups, continuousCriteria: criteria },
+  });
+  const adultWeight = crit("Poids", 40, null, "kg");
+  const childWeight = crit("Poids", null, 40, "kg");
+  const tone = (d: PososDosage) => doseRowFit(d, patient).tone;
+
+  it("dims rows the note contradicts, whatever their groups", () => {
+    // ≤ 40 kg + "Enfant" for a 70 kg 58-year-old — with or without dialysis.
+    expect(tone(row(["Enfant"], [], [childWeight, egfr(10, 30)]))).toBe("ruledOut");
+    expect(tone(row(["Enfant"], ["hémodialyse"], [childWeight]))).toBe("ruledOut");
+    // The age group alone rules a paediatric-only row out.
+    expect(tone(row(["Enfant"], ["hémodialyse"], []))).toBe("ruledOut");
+    expect(doseRowFit(row(["Enfant"], [], [childWeight]), patient).conflicts).toEqual([
+      { en: "Weight 70 kg, POSOS ≤ 40 kg", fr: "Poids 70 kg, POSOS ≤ 40 kg" },
+      { en: "Age 58 years, POSOS Enfant", fr: "Âge 58 ans, POSOS Enfant" },
+    ]);
+  });
+
+  it("marks renal rows amber when only the kidney band is missing", () => {
+    // Renal stated, eGFR band not comparable with a CrCl (never converted).
+    const fit = doseRowFit(row(["Enfant", "Adulte"], [], [adultWeight, egfr(10, 30)]), patient);
+    expect(fit.tone).toBe("pending");
+    expect(fit.missing).toEqual([
+      { en: "eGFR: not in the note", fr: "eGFR : non précisé dans la note" },
+    ]);
+  });
+
+  it("leaves dialysis rows neutral when the note doesn't mention dialysis", () => {
+    // Renal impairment is implied by dialysis, so it doesn't point to the row,
+    // and a met weight band doesn't either while dialysis is unknown.
+    expect(tone(row(["Adulte"], ["dialyse péritonéale"], []))).toBe("neutral");
+    expect(tone(row(["Enfant", "Adulte"], ["hémodialyse"], [adultWeight], "Standard"))).toBe(
+      "neutral",
+    );
+    // Stated: the entry applies in full.
+    expect(
+      doseRowFit(row(["Adulte"], ["hémodialyse"], [adultWeight]), {
+        ...patient,
+        dialysis: "present",
+      }).tone,
+    ).toBe("neutral");
+    // Ruled out by the note.
+    expect(
+      doseRowFit(row(["Adulte"], ["hémodialyse"], []), { ...patient, dialysis: "absent" }).tone,
+    ).toBe("ruledOut");
+  });
+
+  it("marks renal rows pending when dialysis is stated without a comparable CrCl", () => {
+    // "Sous hémodialyse", no kidney value anywhere: dialysis IS renal
+    // impairment (renalStated), so the note points toward the renal row
+    // whose CrCl band can't be compared with anything — pending, so the
+    // green is withdrawn and the ranker agent is asked. Never applied.
+    const dialysed = with_({ age: 58, weight: 70, dialysis: "present" });
+    const crclRow = row(
+      ["Adulte"],
+      ["insuffisance rénale"],
+      [crit("Clairance de la créatinine", 10, 30, "mL/min")],
+      "Initiale",
+    );
+    expect(doseRowFit(crclRow, dialysed).tone).toBe("pending");
+    expect(doseRowFit(crclRow, dialysed).missing).toEqual([
+      { en: "CrCl: not in the note", fr: "CrCl : non précisé dans la note" },
+    ]);
+    // Anuria implies the same; neither stated leaves the row neutral.
+    expect(doseRowFit(crclRow, with_({ anuria: "present" })).tone).toBe("pending");
+    expect(doseRowFit(crclRow, with_({ age: 58, weight: 70 })).tone).toBe("neutral");
+    // A comparable CrCl still decides on its own: met, or ruled out.
+    expect(doseRowFit(crclRow, with_({ crcl: { value: 20, unit: "mL/min" } })).tone).toBe(
+      "neutral",
+    );
+    expect(doseRowFit(crclRow, with_({ crcl: { value: 50, unit: "mL/min" } })).tone).toBe(
+      "ruledOut",
+    );
+  });
+
+  it("keeps default regimens neutral", () => {
+    expect(tone(row(["Enfant", "Adulte"], [], [adultWeight], "Standard"))).toBe("neutral");
   });
 });
 

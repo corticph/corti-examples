@@ -320,16 +320,20 @@ function DocsArticle({ applet }: { applet: AppletDefinition }) {
           {applet.demoPlacement === "fullscreen" ? (
             // Full-screen demos run as standalone viewport-filling apps on
             // their own route; the docs card links to it instead of mounting
-            // the component (the app gates itself on authentication).
+            // the component (the app gates itself on authentication). The
+            // heading and blurb show only when the applet provides one.
             <div className="flex flex-col items-center justify-center gap-4 rounded border border-border bg-card py-14 text-center">
               <span className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
                 <AppletIcon className="h-6 w-6 text-muted-foreground" />
               </span>
-              <p className="text-sm font-semibold text-foreground">Runs as a full-screen app</p>
-              <p className="mx-auto max-w-md text-sm leading-relaxed text-muted-foreground">
-                {applet.fullscreenBlurb ??
-                  `${applet.title} opens in its own full-viewport workspace with the Corti clinical design — capture bar, visit schedule, dictation editor, transcript, and note generation side by side.`}
-              </p>
+              {applet.fullscreenBlurb ? (
+                <>
+                  <p className="text-sm font-semibold text-foreground">Runs as a full-screen app</p>
+                  <p className="mx-auto max-w-md text-sm leading-relaxed text-muted-foreground">
+                    {applet.fullscreenBlurb}
+                  </p>
+                </>
+              ) : null}
               <Button asChild>
                 <Link to={appletFullscreenPath(applet)}>Open full screen</Link>
               </Button>

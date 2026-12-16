@@ -75,7 +75,12 @@ function stems(text: string): Set<string> {
 
 /* ------------------------- Clinical-drug resolution ------------------------- */
 
-const STRENGTH_RE = /(\d+(?:[.,]\d+)?)\s*(mg|g|µg|microgrammes?|ui|mg\/ml|%)(?![a-z])/i;
+// French strengths use a space as the thousands separator ("2 000 UI") and a
+// comma for decimals ("62,5 mg"); the strength string is kept as POSOS wrote
+// it, so queries built from it ("énoxaparine 2 000 ui") match POSOS's own
+// spelling — "énoxaparine 2000 ui" matches nothing.
+const STRENGTH_RE =
+  /(\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*(mg|g|µg|microgrammes?|ui|mg\/ml|%)(?![a-z])/i;
 
 /** "RAMIPRIL ALMUS 5 mg, comprimé sécable" → { strength: "5 mg", form: "comprimé sécable" } */
 export function parseBrandedName(name: string): {
@@ -84,7 +89,10 @@ export function parseBrandedName(name: string): {
   form?: string;
 } {
   const m = STRENGTH_RE.exec(name);
-  const comma = name.indexOf(",");
+  // The dosage form follows the first comma that isn't a decimal separator —
+  // "0,2 mL, solution injectable…" puts a decimal comma first, and names like
+  // "… 62,5 mg ADULTES, comprimé pelliculé" put one inside the strength.
+  const comma = name.search(/,(?!\d)/);
   const form =
     comma >= 0
       ? name
@@ -95,7 +103,7 @@ export function parseBrandedName(name: string): {
   if (!m) {
     return { form };
   }
-  const value = Number(m[1].replace(",", "."));
+  const value = Number(m[1].replace(/[ \u00a0\u202f]/g, "").replace(",", "."));
   const unit = m[2].toLowerCase();
   return {
     strength: `${m[1]} ${unit}`,
@@ -131,7 +139,9 @@ export function collectHints(
       }
       if (c.type === "BRANDED_DRUG" || c.type === "CLINICAL_DRUG") {
         const p = parseBrandedName(c.name);
-        if (p.strength && !c.name.includes("+")) {
+        // A strength of value 0 is always a mis-parse — never build queries
+        // from it.
+        if (p.strength && (p.strengthValue ?? 0) > 0 && !c.name.includes("+")) {
           strengths.set(p.strength, p.strengthValue ?? 0);
         }
         if (p.form) {
@@ -297,6 +307,43 @@ export function pickClinicalDrug(
   ingredientNames: string[],
 ): PososAutocompleteCandidate | undefined {
   return pickClinicalDrugs(results, ingredientNames)[0];
+}
+
+/**
+ * CLINICAL_DRUGs POSOS names per brand (NV… codes): each mirrors a single
+ * branded drug (énoxaparine, insulines), and get_drug_monograph accepts only
+ * MV… codes — POSOS itself rejects NV… ("Expected a Posos clinical drug code
+ * such as MV00000004") — so they can never be dosed from. Reported when a
+ * search found nothing dosable, so the failure names the real gap instead of
+ * "nothing found".
+ */
+export function brandLevelClinicalDrugs(
+  results: PososAutocompleteResult[],
+  ingredientNames: string[],
+): PososAutocompleteCandidate[] {
+  const keys = ingredientNames.flatMap((n) =>
+    normalize(n)
+      .split(" ")
+      .filter((w) => w.length > 3),
+  );
+  const seen = new Map<string, PososAutocompleteCandidate>();
+  for (const r of results) {
+    for (const c of r.candidates ?? []) {
+      const code = c.id?.code ?? "";
+      if (c.type !== "CLINICAL_DRUG" || code.startsWith("MV") || seen.has(code)) {
+        continue;
+      }
+      if (c.name.includes("+")) {
+        continue; // combinations: the message stays about the plain drug
+      }
+      const n = normalize(c.name);
+      if (keys.length > 0 && !keys.some((k) => n.includes(k))) {
+        continue;
+      }
+      seen.set(code, c);
+    }
+  }
+  return [...seen.values()];
 }
 
 /* --------------------------- Indication matching --------------------------- */

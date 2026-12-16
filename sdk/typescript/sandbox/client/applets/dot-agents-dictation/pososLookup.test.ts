@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseJsonReply } from "./parseJsonReply";
 import {
+  brandLevelClinicalDrugs,
   buildClinicalDrugQueries,
   collectHints,
   declaredIngredients,
@@ -65,6 +66,34 @@ describe("parseBrandedName", () => {
   });
   it("normalises grams to mg for sorting", () => {
     expect(parseBrandedName("AMOXICILLINE BGR 1 g, comprimé dispersible").strengthValue).toBe(1000);
+  });
+  it("reads space-separated thousands strengths as POSOS writes them", () => {
+    // Real énoxaparine branded drug: "2 000 UI" was mis-parsed as "000 ui"
+    // (value 0), and every query built from that strength matched nothing.
+    expect(
+      parseBrandedName(
+        "ENOXAPARINE BECAT 2 000 UI (20 mg) / 0,2 mL, solution injectable en seringue préremplie",
+      ),
+    ).toEqual({
+      strength: "2 000 ui",
+      strengthValue: 2000,
+      form: "solution injectable en seringue préremplie",
+    });
+  });
+  it("skips decimal commas when finding the form", () => {
+    // Real combination: the decimal comma inside "62,5 mg" used to become
+    // the form's leading "5 mg ADULTES".
+    expect(
+      parseBrandedName(
+        "AMOXICILLINE / ACIDE CLAVULANIQUE ALMUS 500 mg / 62,5 mg ADULTES, comprimé pelliculé",
+      ).form,
+    ).toBe("comprimé pelliculé");
+    // No non-decimal comma at all: no form, not a truncated one.
+    expect(
+      parseBrandedName(
+        "Fondaparinux sodique 2,5 mg / 0,5 ml (5 mg / ml) solution injectable en seringue préremplie",
+      ).form,
+    ).toBeUndefined();
   });
 });
 
@@ -219,6 +248,70 @@ describe("clinical-drug resolution", () => {
       },
     ];
     expect(pickClinicalDrug(opaque, ["metformine", "sitagliptine"])).toBeUndefined();
+  });
+
+  it("collects a thousands-separated strength and builds queries POSOS matches", () => {
+    // Trimmed real search_drugs answer for "énoxaparine": the strength is
+    // "2 000 UI" — buildClinicalDrugQueries must reuse POSOS's own spelling,
+    // because "énoxaparine 2000 ui" matches nothing while
+    // "énoxaparine 2 000 ui" matches.
+    const enoxaparinRound1: PososAutocompleteResult[] = [
+      {
+        query: "énoxaparine",
+        candidates: [
+          { id: { code: "108983001" }, name: "énoxaparine", type: "INGREDIENT" },
+          { id: { code: "108983001" }, name: "énoxaparine sodique", type: "INGREDIENT" },
+          {
+            id: { code: "64769036" },
+            name: "ENOXAPARINE BECAT 2 000 UI (20 mg) / 0,2 mL, solution injectable en seringue préremplie",
+            type: "BRANDED_DRUG",
+            ingredients: ["énoxaparine"],
+          },
+        ],
+      },
+    ];
+    const hints = collectHints(enoxaparinRound1);
+    expect(hints.strengths).toEqual(["2 000 ui"]);
+    expect(hints.forms).toEqual(["solution injectable en seringue préremplie"]);
+    expect(buildClinicalDrugQueries(hints, new Set())).toContain("énoxaparine 2 000 ui");
+  });
+
+  it("reports brand-level clinical drugs (NV…) that carry no monograph", () => {
+    // Trimmed real search_drugs answer for "énoxaparine 2 000 ui": every
+    // clinical drug POSOS returns is a brand mirror with an NV… code, which
+    // get_drug_monograph rejects — pickClinicalDrugs keeps them out, and
+    // brandLevelClinicalDrugs names them so the failure can say why.
+    const brandOnly: PososAutocompleteResult[] = [
+      {
+        query: "énoxaparine 2 000 ui",
+        candidates: [
+          {
+            id: { code: "NV64769036" },
+            name: "ENOXAPARINE BECAT 2 000 UI (20 mg) / 0,2 mL, solution injectable en seringue préremplie",
+            type: "CLINICAL_DRUG",
+            ingredients: ["énoxaparine"],
+          },
+        ],
+      },
+    ];
+    expect(pickClinicalDrugs(brandOnly, ["énoxaparine"])).toEqual([]);
+    expect(brandLevelClinicalDrugs(brandOnly, ["énoxaparine"]).map((c) => c.id.code)).toEqual([
+      "NV64769036",
+    ]);
+    // MV… codes are monographs, not brand mirrors — never reported here.
+    const withMono: PososAutocompleteResult[] = [
+      {
+        query: "fondaparinux",
+        candidates: [
+          {
+            id: { code: "MV00000348" },
+            name: "Fondaparinux sodique 2,5 mg / 0,5 ml (5 mg / ml) solution injectable en seringue préremplie",
+            type: "CLINICAL_DRUG",
+          },
+        ],
+      },
+    ];
+    expect(brandLevelClinicalDrugs(withMono, ["fondaparinux"])).toEqual([]);
   });
 });
 
