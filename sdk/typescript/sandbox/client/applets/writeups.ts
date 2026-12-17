@@ -60,6 +60,116 @@ export const WRITEUPS: Record<string, AppletWriteup> = {
       "Both web components share the same microphone — only one is mounted at a time, so there's no device contention. Switching modes unmounts one component and mounts the other, which cleanly tears down and re-establishes the WebSocket connection.",
     ],
   },
+  "dot-agents-dictation": {
+    summary:
+      "Dot-phrases turn a dictation editor into an agent launcher. The clinician dictates a note and ends it with a trigger such as .dosage. The text before the trigger goes to a dot-agent: Corti agents read the note and pull out structured data, the dot-agent enriches it from an external source, and the results come back as suggestions marked in the note. Nothing is written into the note until the clinician confirms it.",
+    premise: [
+      'Clinicians dictate a note and then leave it to look things up, code it, or check it somewhere else. A dot-phrase keeps them in the note: say "dot dosage" (or type .dosage) and an agent does the work on what has been dictated so far, returning suggestions right next to the text they are based on.',
+      "The design is deliberately not one opaque agent with tools. Corti agents do the narrow language steps (reading the note into structured data, resolving ambiguous matches). Everything else, such as calling an external source and choosing a result, is plain code that records every step. Each suggestion can be traced back to the note text and the source response it came from, and the clinician decides what enters the note.",
+    ],
+    how: [
+      {
+        heading: "How it fits together",
+        text: [
+          "Every dot-agent follows the same loop. Tool-less Corti agents read the note into structured data, together with the exact note words each item is based on; the dot-agent's own code then enriches each item from an external source, and the results come back as suggestions the clinician confirms. The Trace view in the app lists these same steps with timings and raw responses. The diagram shows the demo's dot-agent, .dosage, with its three agents.",
+        ],
+        snippets: [
+          {
+            caption: "The .dosage dot-agent at a glance",
+            lang: "mermaid",
+            code: `flowchart LR
+    N["<b>Note text</b><br/>before the trigger"] --> X["<b>Extraction agent</b><br/>drugs, indications,<br/>patient factors"]
+    X --> P["<b>POSOS</b><br/>search drugs,<br/>fetch monographs"]
+    P --> M["<b>Matcher agent</b><br/>only when the indication<br/>match is unclear"]
+    M --> R["<b>Rules</b><br/>pick the dose"]
+    P --> R
+    R -- "only when the rules<br/>cannot decide" --> K["<b>Ranker agent</b><br/>most probable entry"]
+    K --> C["<b>Review card</b><br/>clinician picks dose"]
+    R --> C
+    classDef box fill:#ffffff,stroke:#1e2a44,stroke-width:1.5px,color:#1e2a44
+    classDef agent fill:#1e2a44,stroke:#1e2a44,color:#ffffff
+    class N,P,R,C box
+    class X,M,K agent`,
+          },
+        ],
+      },
+      {
+        heading: "1. Detect the dot-phrase in the dictated note",
+        text: [
+          'The editor is a contenteditable surface fed by <corti-dictation> over /transcribe. Spoken punctuation is on, and every registered trigger is passed as a keyterm, so "dot dosage" is recognized reliably. A spoken ". Dosage" is collapsed into the canonical .dosage.',
+          "After each final transcript segment or keystroke (debounced), detectDotPhrase looks for the last registered trigger. The trigger is flashed in the capture bar and removed from the note, and the text before it becomes the agent's context.",
+        ],
+        snippets: [],
+      },
+      {
+        heading: "2. Run the dot-agent",
+        text: [
+          "A dot-agent is a registry entry: a trigger, the tool-less Corti agents it needs (created ahead of time so the first run is fast), the external services it requires, and a run function that receives the note text. Its agents return JSON, including the exact words in the note each item is based on. What happens with that JSON — source calls, matching, picking a result — is ordinary code in the run function, and every step records its inputs, raw response, and timing for the Trace view.",
+        ],
+        snippets: [
+          {
+            caption: "A dot-agent registry entry",
+            lang: "typescript",
+            code: `export const DOSAGE_AGENT: DotAgent = {
+  id: "dosage",
+  trigger: ".dosage",
+  title: "Guideline dosage",
+  agents: [EXTRACTION_AGENT, MATCH_AGENT, RANK_AGENT], // created ahead of time
+  requires: ["posos"],
+  run: (context, runAgent, lang) => runDosagePipeline(context, runAgent, lang),
+};`,
+          },
+        ],
+      },
+      {
+        heading: "3. Review before anything enters the note",
+        text: [
+          "As soon as extraction returns, each item is highlighted in the note: dotted while its lookup runs, filled when a result is ready, wavy when none was found. The words a result is based on are underlined. Clicking a highlight opens a review card under it, where the clinician can adjust the suggestion and confirm, dismiss, edit, or remove it. The Trace toggle lists every step, its timing, and the verbatim source responses.",
+        ],
+        snippets: [],
+      },
+      {
+        heading: "Dot-agent: .dosage",
+        text: [
+          "The demo's dot-agent adds guideline doses from the POSOS drug database (French) to the drugs in the note's plan section. It uses three tool-less agents. The extraction agent returns each plan drug — English and French ingredient names, the indication, any dose already written — plus the patient factors the dose depends on, only when the note states them. The matcher agent maps the note's indication to a monograph condition only when a text match is inconclusive, and may answer null. The ranker agent judges the most probable dosage entry only when the rules can't decide — shown amber with a \"?\", never green, and never allowed to overrule the rules.",
+          "Between the agents, plain code does the work. POSOS is queried per drug in parallel — search_drugs finds the ingredient and a clinical drug (MV code), get_drug_monograph fetches its monograph, and the next clinical drug is tried when one doesn't cover the indication — and the dose itself is picked by rules, not by an LLM: a patient-specific entry is applied only when the note states everything it is for.",
+        ],
+        snippets: [
+          {
+            caption: "Browser-side POSOS call",
+            lang: "typescript",
+            code: `const res = await fetch(\`/api/posos/tools/\${tool}\`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ arguments: { query: ["ramipril"] } }),
+});
+const { data } = await res.json(); // raw POSOS tool output`,
+          },
+        ],
+      },
+      {
+        heading: "Credentials stay on the server",
+        text: [
+          "External sources are called through the sandbox's local server, never from the browser directly. POSOS credentials — client ID, secret, token URL, MCP URL, and scope, all from your own POSOS API client — come from POSOS_* variables in .env or from the POSOS section of the home page Authentication card. The server verifies UI-entered credentials by fetching a token and keeps them per browser session (the same corti_sid cookie that scopes Corti credentials), and only the read-only tools the dot-agent uses are allowed through /api/posos/tools/:name.",
+        ],
+        snippets: [],
+      },
+      {
+        heading: "Adding another dot-agent",
+        text: [
+          "Detection, spoken-trigger normalization, keyterm biasing, and trigger stripping are shared. A new dot-agent is one more entry in the registry in dotAgents.ts, with its own Corti agents, its own run function, and whatever review UI its results need.",
+        ],
+        snippets: [],
+      },
+    ],
+    considerations: [
+      "Dot-agents are decision support. Keep the clinician confirmation step in any production integration.",
+      "Agent calls need a full-scope Corti token, which the sandbox's REST proxy provides. Streaming-scoped tokens cannot call agents.",
+      ".dosage: POSOS is a French drug database, so monographs, conditions, and doses are in French; the extraction agent also returns French ingredient and indication names, and the dose reflects French labeling.",
+      ".dosage: a patient-specific POSOS entry is applied only when the note states all of its criteria, compared in the same unit — never calculated or converted. Elderly doses without POSOS criteria and doses for other conditions are only flagged, never applied.",
+      ".dosage: suggested doses are not prescriptions. Pregnancy and interactions are not considered.",
+    ],
+  },
   languages: {
     summary:
       "An endpoint that returns which languages Corti speech-to-text supports and which endpoints (transcribe, streams, transcripts) each language is enabled for. Call client.languages.list() with an optional endpoint filter to scope the result.",

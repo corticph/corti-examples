@@ -1,0 +1,3 @@
+# The vector index is generated from docs/ by `npm run ingest` / `reindex`
+# (see README); it is never committed.
+data/

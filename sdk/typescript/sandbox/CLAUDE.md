@@ -35,12 +35,13 @@ Run a single test: `npx vitest run client/applets/_shared/offsetMap.test.ts` (or
 
 **Server (`server/`).**
 
-- `index.ts`: mounts the `localOnly` guard on `/api`, then `/api/corti` (proxy) before the body parser, then `GET /api/config`, `GET /api/ping`, and `/api/auth`.
+- `index.ts`: mounts the `localOnly` guard on `/api`, then `/api/corti` (proxy) before the body parser, then `GET /api/config`, `GET /api/ping`, `/api/auth`, and `/api/posos`.
 - `lib/localOnly.ts`: rejects `/api` requests whose `Host` isn't loopback (or in `ALLOWED_HOSTS`) or whose `Origin` doesn't match `Host`, blocking cross-site and DNS-rebinding use of the server-held credentials.
 - `routes/auth.ts`: `POST /api/auth/token` validates UI-entered credentials and stores them for the session; `POST /api/auth/stream-token` mints a short-lived token scoped to `transcribe` and/or `streams` for direct browser WebSockets.
 - `routes/corti-proxy.ts`: forwards `/api/corti/*` to `https://api.<cluster>.corti.app`, injecting the full-scope token, `Tenant-Name`, and `x-corti-analytics` (when missing). One proxy instance per cluster. The token is resolved before proxying because `proxyReq` fires synchronously. It must stay mounted before `express.json()` so uploads stream through.
 - `lib/cortiToken.ts`: credentials come from `CORTI_*` env vars (shared) or from the UI (scoped to the session). The full-scope token never leaves the server.
 - `lib/session.ts`: `corti_sid` httpOnly cookie that scopes UI-entered credentials to one browser.
+- `routes/posos.ts` + `lib/pososMcp.ts`: optional POSOS drug-database integration for the Dot-agents with dictation applet. `POSOS_*` env vars (shared) or UI-entered credentials (per session, verified by fetching a token); `GET /api/posos/status`, `POST`/`DELETE /api/posos/credentials`, and an allowlisted `POST /api/posos/tools/:name` MCP proxy. The POSOS secret and tokens never leave the server.
 
 **Client (`client/`).**
 
@@ -76,7 +77,7 @@ Run a single test: `npx vitest run client/applets/_shared/offsetMap.test.ts` (or
 
 Most behavior can only be verified by driving the real UI against a live Corti cluster.
 
-- **Credentials and safety.** Credentials live on the server (`.env` or the home-page form). Live demos perform real writes (interactions, recordings, transcripts, documents, agents). Before testing, confirm the credentials target a non-prod cluster (e.g. `dev-weu`, `staging-eu`) and a disposable test tenant. Never print the client secret.
+- **Credentials and safety.** Credentials live on the server (`.env` or the home-page form). Live demos perform real writes (interactions, recordings, transcripts, documents, agents). Before testing, confirm the credentials target a non-prod cluster (e.g. a dev or staging environment) and a disposable test tenant. Never print the client secret.
 - **Playwright isn't a dependency.** Install it in an isolated temp dir so it doesn't race the dev server's `node_modules` (a local `npm i` collides with Vite and fails with `ENOTEMPTY`):
 
   ```bash

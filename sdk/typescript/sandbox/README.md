@@ -26,8 +26,9 @@ The sidebar groups the applets into five areas:
   coding, validation, multi-encounter tracking, live encounter coding, and batch
   coding with a review queue.
 - **Agentic** — multi-agent chart preparation, prior authorization, QA review,
-  on-demand and second-pass agents, wake-command invocation, and a general
-  conversational agent.
+  on-demand and second-pass agents, wake-command invocation, a general
+  conversational agent, and dot-phrase agents in a dictated note (with POSOS
+  dosage lookups).
 - **Extended workflows** — multi-source FactsR extraction, human approval
   checkpoints, role-scoped agents, and narrow-tool specialist networks.
 
@@ -105,7 +106,7 @@ in your shell:
 ```env
 CORTI_CLIENT_ID=your-client-id
 CORTI_CLIENT_SECRET=your-client-secret
-CORTI_ENVIRONMENT=dev-weu
+CORTI_ENVIRONMENT=eu
 CORTI_TENANT_NAME=your-tenant
 ```
 
@@ -130,6 +131,25 @@ there.
 
 This flow is intended for a local, single-user sandbox. Do not expose the
 server publicly or treat it as a production credential service.
+
+### POSOS credentials (optional)
+
+The **Dot-agents with dictation** applet looks up guideline dosages in the
+[POSOS](https://www.posos.co/) drug database. Bring your own POSOS API client
+and either set it in `.env`:
+
+```env
+POSOS_CLIENT_ID=your-posos-client-id
+POSOS_CLIENT_SECRET=your-posos-client-secret
+POSOS_TOKEN_URL=your-posos-token-url
+POSOS_MCP_URL=your-posos-mcp-url
+POSOS_SCOPE=your-posos-scope
+```
+
+or enter it in the **POSOS (optional)** section of the home page Authentication
+card. As with Corti credentials, the server verifies UI-entered POSOS
+credentials, keeps them in memory for that browser session only, and never
+sends the secret or POSOS tokens to the browser.
 
 ## Development
 

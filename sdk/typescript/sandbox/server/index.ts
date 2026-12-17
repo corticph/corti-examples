@@ -10,6 +10,7 @@ import { localOnly } from "./lib/localOnly";
 import { getSessionId } from "./lib/session";
 import authRouter from "./routes/auth";
 import { cortiProxy } from "./routes/corti-proxy";
+import pososRouter from "./routes/posos";
 
 export function createServer() {
   const app = express();
@@ -42,6 +43,10 @@ export function createServer() {
   });
 
   app.use("/api/auth", authRouter);
+
+  // POSOS drug database (Dot-agents with dictation applet). Credentials stay
+  // server-side; see routes/posos.ts.
+  app.use("/api/posos", pososRouter);
 
   return app;
 }
