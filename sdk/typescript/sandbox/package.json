@@ -40,7 +40,7 @@
     "axios": "^1.18.0",
     "dotenv": "17.4.2",
     "express": "^5.2.1",
-    "http-proxy-middleware": "4.1.1"
+    "http-proxy-middleware": "4.2.2"
   },
   "overrides": {
     "@corti/sdk": "6.1.0"
@@ -75,7 +75,7 @@
     "dictation_support": "^1.0.5",
     "jsdom": "^29.1.1",
     "lucide-react": "1.18.0",
-    "mermaid": "^11.16.0",
+    "mermaid": "^13.0.0",
     "next-themes": "0.4.6",
     "postcss": "^8.5.15",
     "react": "19.2.7",
@@ -89,6 +89,6 @@
     "tsx": "^4.22.4",
     "typescript": "6.0.3",
     "vite": "^6.4.2",
-    "vitest": "4.1.9"
+    "vitest": "4.1.12"
   }
 }
