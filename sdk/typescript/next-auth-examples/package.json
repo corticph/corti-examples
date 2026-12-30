@@ -13,7 +13,7 @@
   "dependencies": {
     "@corti/sdk": "6.1.0",
     "clsx": "^2.1.1",
-    "next": "16.1.6",
+    "next": "16.5.3",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },
